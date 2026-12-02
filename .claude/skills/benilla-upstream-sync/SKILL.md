@@ -269,6 +269,14 @@ A branch's block changes whenever its "merged through" moves, and the file is co
 ledger. It sits beside the ledger, not in the repo root, so that like the ledger it stays out of
 the tree step 2 compares with `main` and never reaches trimmed-bevy.
 
+**One `commit` line per tip.** Normally a block has one line. Should a branch's "merged through"
+ever be a pair - the fork's own merge line and the upstream line on `main` both have decided
+commits, neither tip containing the other - each tip gets its own `commit` line in that branch's
+block, the newest (by commit date) first, and a `<merged through>..main` range means
+`main ^<tip> ^<tip>`. A tip that is an ancestor of another tip is dropped, which is how a pair goes
+back to one line. Tools that read the file (`git_port_status.py` in `my_notes/scripts/git_stats`)
+exclude every `commit` line when counting. This rule is the same in every upstream-sync skill.
+
 ### Picking up the current state
 
 The ledger can be rebuilt from git alone - on setup, in `rebuild` mode, and for the rows concerned
