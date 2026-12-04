@@ -37,6 +37,7 @@ pub mod shader_def;
 pub mod shader_loader;
 pub mod target;
 pub mod timer;
+mod title;
 pub mod ui;
 pub mod window;
 
@@ -79,6 +80,7 @@ impl Plugin for GfxPlugin {
         render::build(app);
         timer::build(app);
         window::build(app);
+        title::build(app);
         app.add_plugins(GfxMaterialPlugin::<StandardMaterial>::new(
             material::standard,
         ));
