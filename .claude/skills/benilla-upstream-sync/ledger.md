@@ -6,9 +6,9 @@ Maintained by the `benilla-upstream-sync` skill. A hint, not the truth: `git rev
 Source: `main` (origin `ornfelt/benilla`, the fork: upstream benilla's commits, the fork's own
 commits and its merges; not linear). Upstream: `samwhosung/benilla` (remote `upstream`).
 Fork point of both branches: `ba7fe6e2` release 0.2.0 (#468) (2026-09-27)
-gfx-dll-backend merged through: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) - 0 remaining
-trimmed-bevy merged through: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) - 0 remaining
-`main` when last fetched: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) (2026-12-08)
+gfx-dll-backend merged through: `8a6faaa0` Merge upstream/main (1 commit, f7b65c78c..913e52758) - 0 remaining
+trimmed-bevy merged through: `8a6faaa0` Merge upstream/main (1 commit, f7b65c78c..913e52758) - 0 remaining
+`main` when last fetched: `8a6faaa0` Merge upstream/main (1 commit, f7b65c78c..913e52758) (2026-12-08)
 
 Statuses (per branch): `pending` (not looked at yet), `as-is` (merged, the change unchanged,
 nothing else needed), `adapted` (merged, and reshaped for the branch or followed by a gfx-side
@@ -834,6 +834,8 @@ redone because the maintainer asked). Anything but `as-is` has an entry under Sp
 | 804 | `65ed8812` | 2026-12-05 | merge | Merge upstream/main (5 commits, 010f9e49b..b0d246c6b) | skipped (merge, changes nothing) d59ad4a1 | skipped (merge, changes nothing) ce716bd2 | as-is | in the merge of `main` through `65ed8812` (d59ad4a1 / ce716bd2); --remerge-diff and --cc empty; merged directly as the tip of `main`, so it is in both branches' ancestry |
 | 805 | `f7b65c78` | 2026-12-08 | upstream | SetMapToCurrentZone resolves the player at the call, not the last feed (#3095) | as-is bf794337 | as-is c3a73708 | as-is | in the merge of `main` through `980bec55` (bf794337 / c3a73708); as is: `MapSetterReads` gains `player` (the `0x4a6650` resolver's `PlayerMapSelection`, off the player's map, `WorldMapUiData` and `CommittedZone`, read by `LandmarkReads`), so a `ZONE_CHANGED_NEW_AREA` handler's `SetMapToCurrentZone` lands on the new zone; UI script and main-world reads, no gfx trigger, no system added or moved; benilla-ui worldmap (the new `set_map_to_current_zone_resolves_the_player_at_the_call` included) and benilla-app ui_world_map tests green on both, Windows only |
 | 806 | `980bec55` | 2026-12-08 | merge | Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) | skipped (merge, changes nothing) bf794337 | skipped (merge, changes nothing) c3a73708 | as-is | in the merge of `main` through `980bec55` (bf794337 / c3a73708); --remerge-diff and --cc empty; merged directly as the tip of `main`, so it is in both branches' ancestry |
+| 807 | `913e5275` | 2026-12-08 | upstream | The battleground probe queues from either side (#3096) | as-is 6d2e6f3f | as-is e7299871 | as-is | in the merge of `main` through `8a6faaa0` (6d2e6f3f / e7299871); as is: `capture/probe_bg.rs` only - the `WOW_PROBE_BG` probe gets one `Leg` per side (Stormwind's battlemasters and the Warsong Flag for Alliance, Orgrimmar's on map 1 and the Silverwing Flag for Horde), reads the side off `ui_unit::faction_group` once GM mode is off, and waits out the world-entry cover and a first login's intro (`StopCinematic()`); instrument only, draws nothing and adds no system to the recorded frame (`bg_probe` is env-gated), so no gfx trigger and no `frame.txt` change; check clean with and without gfx, benilla-app capture and game_plugins lib tests green at dev-fast on both (trimmed-bevy's frame test fails only on the branch's own `5fbf3f86` window title, as before), Windows only |
+| 808 | `8a6faaa0` | 2026-12-08 | merge | Merge upstream/main (1 commit, f7b65c78c..913e52758) | skipped (merge, changes nothing) 6d2e6f3f | skipped (merge, changes nothing) e7299871 | as-is | in the merge of `main` through `8a6faaa0` (6d2e6f3f / e7299871); --remerge-diff and --cc empty; merged directly as the tip of `main`, so it is in both branches' ancestry |
 
 ## Special handling
 
