@@ -1,5 +1,5 @@
 gfx-dll-backend
-  commit 65ed8812a7cf7f315e11072688f0f95b0818568d
+  commit 980bec553db523ad205e542164a6de89feb1e7e3
 
 trimmed-bevy
-  commit 65ed8812a7cf7f315e11072688f0f95b0818568d
+  commit 980bec553db523ad205e542164a6de89feb1e7e3

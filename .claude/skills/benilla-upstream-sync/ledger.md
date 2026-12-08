@@ -6,9 +6,9 @@ Maintained by the `benilla-upstream-sync` skill. A hint, not the truth: `git rev
 Source: `main` (origin `ornfelt/benilla`, the fork: upstream benilla's commits, the fork's own
 commits and its merges; not linear). Upstream: `samwhosung/benilla` (remote `upstream`).
 Fork point of both branches: `ba7fe6e2` release 0.2.0 (#468) (2026-09-27)
-gfx-dll-backend merged through: `65ed8812` Merge upstream/main (5 commits, 010f9e49b..b0d246c6b) - 0 remaining
-trimmed-bevy merged through: `65ed8812` Merge upstream/main (5 commits, 010f9e49b..b0d246c6b) - 0 remaining
-`main` when last fetched: `65ed8812` Merge upstream/main (5 commits, 010f9e49b..b0d246c6b) (2026-12-06)
+gfx-dll-backend merged through: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) - 0 remaining
+trimmed-bevy merged through: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) - 0 remaining
+`main` when last fetched: `980bec55` Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) (2026-12-08)
 
 Statuses (per branch): `pending` (not looked at yet), `as-is` (merged, the change unchanged,
 nothing else needed), `adapted` (merged, and reshaped for the branch or followed by a gfx-side
@@ -832,6 +832,8 @@ redone because the maintainer asked). Anything but `as-is` has an entry under Sp
 | 802 | `86533c62` | 2026-12-06 | upstream | A batch whose second texture alone scrolls is ticked, not frozen at its seed (#3081) | as-is d59ad4a1 | as-is ce716bd2 | as-is | in the merge of `main` through `65ed8812` (d59ad4a1 / ce716bd2); as is: the anim scan marker reads the registration's loops, so a stage-1-only scroll is ticked (terrain_stream assemble); main-world material uniforms, which the gfx side reads as they are, no shader; trimmed-bevy's own `BufferId` lines in `assemble.rs` merged clean; world tests green on both |
 | 803 | `b0d246c6` | 2026-12-06 | upstream | A band-loop scroll follows its host's clip, in step with its bones (#3082) | as-is d59ad4a1 | as-is ce716bd2 | as-is | in the merge of `main` through `65ed8812` (d59ad4a1 / ce716bd2); as is: `UvLoops::follow_host` puts a band loop on its host's clip (doodad_anim mat_anim, terrain_stream assemble, entities attach dress); main-world material uniforms, no shader or material type, so no gfx follow-up; doodad_anim, terrain_stream and entities tests green on both |
 | 804 | `65ed8812` | 2026-12-05 | merge | Merge upstream/main (5 commits, 010f9e49b..b0d246c6b) | skipped (merge, changes nothing) d59ad4a1 | skipped (merge, changes nothing) ce716bd2 | as-is | in the merge of `main` through `65ed8812` (d59ad4a1 / ce716bd2); --remerge-diff and --cc empty; merged directly as the tip of `main`, so it is in both branches' ancestry |
+| 805 | `f7b65c78` | 2026-12-08 | upstream | SetMapToCurrentZone resolves the player at the call, not the last feed (#3095) | as-is bf794337 | as-is c3a73708 | as-is | in the merge of `main` through `980bec55` (bf794337 / c3a73708); as is: `MapSetterReads` gains `player` (the `0x4a6650` resolver's `PlayerMapSelection`, off the player's map, `WorldMapUiData` and `CommittedZone`, read by `LandmarkReads`), so a `ZONE_CHANGED_NEW_AREA` handler's `SetMapToCurrentZone` lands on the new zone; UI script and main-world reads, no gfx trigger, no system added or moved; benilla-ui worldmap (the new `set_map_to_current_zone_resolves_the_player_at_the_call` included) and benilla-app ui_world_map tests green on both, Windows only |
+| 806 | `980bec55` | 2026-12-08 | merge | Merge upstream/main (1 commits, b0d246c6b..f7b65c78c) | skipped (merge, changes nothing) bf794337 | skipped (merge, changes nothing) c3a73708 | as-is | in the merge of `main` through `980bec55` (bf794337 / c3a73708); --remerge-diff and --cc empty; merged directly as the tip of `main`, so it is in both branches' ancestry |
 
 ## Special handling
 
