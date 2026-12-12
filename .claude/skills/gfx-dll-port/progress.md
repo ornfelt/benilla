@@ -140,7 +140,7 @@ d3d11, d3d12) never built; the d3d11 HLSL of every shader passes glslang.
 
 ## Build notes
 
-- gfx library: `~/Code2/General/gfx/gfx_dll/gfx_benilla` (its own repo at `~/Code2/General/gfx`, `1cde22d`),
+- gfx library: `~/dev/x/gfx/gfx_dll/gfx_benilla` (its own repo at `~/dev/x/gfx`, `1cde22d`),
   `cd .../gfx_benilla && mkdir -p build && cd build && cmake .. -DCMAKE_BUILD_TYPE=Debug && make
   -j$(nproc)` -> `bin/Debug_x64/libgfx.so`. `benilla-gfx/build.rs` prefers `gfx_benilla` over
   `gfx` (`GFX_DIR`, `GFX_CONFIGURATION`) and copies it to `target/debug/` at build time only:
@@ -162,7 +162,7 @@ d3d11, d3d12) never built; the d3d11 HLSL of every shader passes glslang.
   `vk_dtr` (gfx repo `git log` for the hashes).
   Optional ops sit outside `GFX_DEVICE_OP_DEF` (d3d9 and jkg leave them NULL).
 - Shaders: sources `crates/benilla-gfx/shaders/src/*.{vs,fs}.gfxs`; `crates/benilla-gfx/shaders/
-  compile.sh [names]` writes the four families (compiler: `cd ~/Code2/General/gfx/wc_compiler_rs
+  compile.sh [names]` writes the four families (compiler: `cd ~/dev/x/gfx/wc_compiler_rs
   && cargo build --release`). HLSL reserves `point` and `line`. The compiler prints samplers in
   fragment stages only (a fetching vertex stage declares its own per backend), has no depth
   output, and `include` works only in the header (programs sharing a stage carry copies:

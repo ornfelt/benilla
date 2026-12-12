@@ -14,7 +14,7 @@ fork's own commits and the merges that bring upstream in. Two fork branches came
 commit and have not taken anything from it since:
 
 - **gfx-dll-backend** - benilla with an optional backend on my gfx DLL (C,
-  `$code_root_dir/Code2/General/gfx/gfx_dll/gfx_benilla`). gfx is opt-in behind the `gfx` cargo
+  `$code_root_dir/dev/x/gfx/gfx_dll/gfx_benilla`). gfx is opt-in behind the `gfx` cargo
   feature. With it on, only the gfx DLL draws and handles the window and input (Bevy's
   `WinitPlugin` and `RenderPlugin` are never added). With it off, benilla is stock Bevy 0.18.1 on
   winit/wgpu, unchanged - the parity reference. The `gfx-dll-port` skill built it.
@@ -60,7 +60,7 @@ per branch, the commit on `main` the branch is merged through.
 `code_root_dir` environment variable says otherwise. The commands below are bash; on Windows they
 run in Git Bash (the shader rebuild has a PowerShell twin, `compile.ps1`).
 
-- **The repo:** `$code_root_dir/Code2/Wow/tools/benilla`, remote `origin`
+- **The repo:** `$code_root_dir/dev/wow/benilla`, remote `origin`
   (`https://github.com/ornfelt/benilla`), the fork. `main` there is kept level with upstream
   benilla on GitHub by the maintainer, and also carries the fork's own commits (e.g. `3503592a`,
   q3_movement) and the merges that bring upstream in (GitHub's "Sync fork", a `git pull`), so
@@ -82,7 +82,7 @@ run in Git Bash (the shader rebuild has a PowerShell twin, `compile.ps1`).
   origin/trimmed-bevy` when the local branch does not exist yet). Never switch the branch of an
   existing checkout to get there.
 - **The gfx library**: `gfx_dll/gfx_benilla` (never edit `gfx_dll/gfx`), its own git repo at
-  `$code_root_dir/Code2/General/gfx`. The shader compiler is `Code2/General/gfx/wc_compiler_rs`.
+  `$code_root_dir/dev/x/gfx`. The shader compiler is `dev/x/gfx/wc_compiler_rs`.
 
 ### The frozen reference must not move
 

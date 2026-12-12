@@ -5,7 +5,7 @@
 #   shaders_d3/         d3d11 (HLSL; d3d12 reads the same blob)
 #
 # The compiler is `wc_compiler_rs`: `$env:GFX_SHADER_COMPILER`, else the release or debug build
-# under `$env:code_root_dir\Code2\General\gfx\wc_compiler_rs` (`cargo build --release` there);
+# under `$env:code_root_dir\dev\x\gfx\wc_compiler_rs` (`cargo build --release` there);
 # `code_root_dir` defaults to the user profile.
 #
 #   crates\benilla-gfx\shaders\compile.ps1          # all
@@ -19,7 +19,7 @@ $root = if ($env:code_root_dir) { $env:code_root_dir } else { $env:USERPROFILE }
 $compiler = $env:GFX_SHADER_COMPILER
 if (-not $compiler) {
     foreach ($profile in 'release', 'debug') {
-        $c = Join-Path $root "Code2\General\gfx\wc_compiler_rs\target\$profile\wc_compiler_rs.exe"
+        $c = Join-Path $root "dev\x\gfx\wc_compiler_rs\target\$profile\wc_compiler_rs.exe"
         if (Test-Path -LiteralPath $c -PathType Leaf) { $compiler = $c; break }
     }
 }

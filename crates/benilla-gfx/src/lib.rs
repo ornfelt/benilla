@@ -1,5 +1,5 @@
 //! The gfx DLL backend, behind the `gfx` feature: the window, input and every draw go through the
-//! gfx library (`Code2/General/gfx/gfx_dll`) instead of winit and wgpu. [`swap_in`] takes the
+//! gfx library (`dev/x/gfx/gfx_dll`) instead of winit and wgpu. [`swap_in`] takes the
 //! tuned `DefaultPlugins` and leaves out `WinitPlugin` and `RenderPlugin`, so neither opens a
 //! window or a device; the ECS types the game builds on (`Mesh`, `Image`, materials, UI nodes)
 //! stay, and the gfx renderer reads them from the main world.
