@@ -6,7 +6,7 @@
 #   shaders_d3/         d3d11 (HLSL; d3d12 reads the same blob)
 #
 # The compiler is `wc_compiler_rs`: `$GFX_SHADER_COMPILER`, else the release or debug build under
-# `$code_root_dir/Code2/General/gfx/wc_compiler_rs` (`cargo build --release` there).
+# `$code_root_dir/dev/x/gfx/wc_compiler_rs` (`cargo build --release` there).
 #
 #   crates/benilla-gfx/shaders/compile.sh          # all
 #   crates/benilla-gfx/shaders/compile.sh blit     # one base name
@@ -17,8 +17,8 @@ root="${code_root_dir:-$HOME}"
 
 compiler="${GFX_SHADER_COMPILER:-}"
 if [[ -z "$compiler" ]]; then
-    for c in "$root/Code2/General/gfx/wc_compiler_rs/target/release/wc_compiler_rs" \
-             "$root/Code2/General/gfx/wc_compiler_rs/target/debug/wc_compiler_rs"; do
+    for c in "$root/dev/x/gfx/wc_compiler_rs/target/release/wc_compiler_rs" \
+             "$root/dev/x/gfx/wc_compiler_rs/target/debug/wc_compiler_rs"; do
         if [[ -x "$c" ]]; then compiler="$c"; break; fi
     done
 fi

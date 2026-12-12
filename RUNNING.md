@@ -30,9 +30,9 @@ the unattended switches, and [`docs/METHOD.md`](docs/METHOD.md) the rules.
 ## Build and run
 
 Build the gfx library first, as [`GFX.md`](GFX.md) says
-(`Code2/General/gfx/gfx_dll/gfx_benilla`, `bin/<Release|Debug>_x64`). `crates/benilla-gfx/build.rs`
+(`dev/x/gfx/gfx_dll/gfx_benilla`, `bin/<Release|Debug>_x64`). `crates/benilla-gfx/build.rs`
 finds it, links it and copies it beside the binary. The search is `GFX_DIR`, else
-`<code_root>/Code2/General/gfx/gfx_dll/gfx_benilla`. `GFX_CONFIGURATION` picks `Release` or
+`<code_root>/dev/x/gfx/gfx_dll/gfx_benilla`. `GFX_CONFIGURATION` picks `Release` or
 `Debug`, and `Release` wins when both are built.
 
 ```sh

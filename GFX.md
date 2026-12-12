@@ -15,7 +15,7 @@ The code is `crates/benilla-gfx`; every build links the gfx library, so build it
 benilla uses `gfx_benilla`, a copy of gfx with the calls benilla needs (clip-depth control,
 texture copies and readback, depth bias, window modes, placement and decorations, GPU
 timestamps, vk multisampling and more). It lives beside the original in the gfx repository:
-`<code_root>/Code2/General/gfx/gfx_dll/gfx_benilla`, where `<code_root>` is `$code_root_dir`, else
+`<code_root>/dev/x/gfx/gfx_dll/gfx_benilla`, where `<code_root>` is `$code_root_dir`, else
 `/home/jonas` on Linux and `C:\Users\jonas` on Windows.
 
 Linux needs CMake, a C compiler, X11 with Xi and Xcursor, OpenGL, GLFW 3, SDL2 and the Vulkan
@@ -23,7 +23,7 @@ loader (Debian: `cmake libx11-dev libxi-dev libxcursor-dev libgl-dev libglfw3-de
 libvulkan-dev`):
 
 ```sh
-cd <code_root>/Code2/General/gfx/gfx_dll/gfx_benilla
+cd <code_root>/dev/x/gfx/gfx_dll/gfx_benilla
 mkdir -p build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release && make -j"$(nproc)"   # -> bin/Release_x64/libgfx.so
 ```
@@ -32,7 +32,7 @@ Windows builds it with the MSVC toolchain, SDL2's VC development package under `
 (`CMakeLists.txt` names the versions it looks for):
 
 ```powershell
-cd <code_root>\Code2\General\gfx\gfx_dll\gfx_benilla
+cd <code_root>\dev\x\gfx\gfx_dll\gfx_benilla
 cmake -S . -B build -A x64
 cmake --build build --config Release    # -> bin\Release_x64\gfx.dll, lib\Release_x64\gfx.lib
 ```
@@ -51,7 +51,7 @@ WOW_DATA=/path/to/WoW/Data cargo run --release -p benilla
 refreshed. The search:
 
 - `GFX_DIR`: a gfx checkout, the folder holding `bin/<Configuration>_x64`.
-- Else `<code_root>/Code2/General/gfx/gfx_dll/gfx_benilla` when it exists, else `.../gfx_dll/gfx`
+- Else `<code_root>/dev/x/gfx/gfx_dll/gfx_benilla` when it exists, else `.../gfx_dll/gfx`
   (the unmodified library, which lacks calls benilla makes).
 - `GFX_CONFIGURATION`: `Release` or `Debug`; unset, `Release` when it is built.
 
@@ -89,7 +89,7 @@ families the loader picks per device: `shaders/` (gl3, gl4, gles3 - gles3 on eve
 `shaders_vk/` (SPIR-V) and `shaders_d3/` (HLSL for d3d11 and d3d12). The compiled families are
 committed and embedded in the binary, so a build needs no shader compiler. After editing a source,
 recompile with `wc_compiler_rs` (`cargo build --release` in
-`<code_root>/Code2/General/gfx/wc_compiler_rs`, or `GFX_SHADER_COMPILER=<path>`):
+`<code_root>/dev/x/gfx/wc_compiler_rs`, or `GFX_SHADER_COMPILER=<path>`):
 
 ```sh
 crates/benilla-gfx/shaders/compile.sh          # every shader

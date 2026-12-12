@@ -1,6 +1,6 @@
 //! Finds the gfx library the way `wc_clean_new_rs/build.rs`
 //! does: `$GFX_DIR` names a gfx checkout (the folder holding `bin/<Configuration>_x64`), else
-//! `$code_root_dir/Code2/General/gfx/gfx_dll/gfx_benilla` when it exists, else `.../gfx`. The
+//! `$code_root_dir/dev/x/gfx/gfx_dll/gfx_benilla` when it exists, else `.../gfx`. The
 //! configuration is `$GFX_CONFIGURATION`, else `Release` when built, else `Debug`. The library is
 //! copied beside the binaries; the `benilla` launcher sets the rpath that finds it there.
 
@@ -82,7 +82,7 @@ fn gfx_dir() -> PathBuf {
             "/home/jonas".into()
         }
     });
-    let dll = PathBuf::from(root).join("Code2/General/gfx/gfx_dll");
+    let dll = PathBuf::from(root).join("dev/x/gfx/gfx_dll");
     let benilla = dll.join("gfx_benilla");
     // The parent, not `gfx_benilla` itself: a watched path that does not exist reruns every build.
     println!("cargo:rerun-if-changed={}", dll.display());

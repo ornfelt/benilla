@@ -1,6 +1,6 @@
 ---
 name: gfx-dll-port
-description: Port all graphics/window usage in benilla to the gfx DLL (Code2/General/gfx/gfx_dll) behind the `gfx` cargo feature, leaving the existing Bevy winit/wgpu path working and as is. Reusable - every run reports the latest status, picks up where the last run stopped, lands roughly 1000-3000 lines of change and commits.
+description: Port all graphics/window usage in benilla to the gfx DLL (dev/x/gfx/gfx_dll) behind the `gfx` cargo feature, leaving the existing Bevy winit/wgpu path working and as is. Reusable - every run reports the latest status, picks up where the last run stopped, lands roughly 1000-3000 lines of change and commits.
 disable-model-invocation: true
 argument-hint: "[status | continue | <milestone or topic>] - empty means continue where the port left off"
 ---
@@ -12,12 +12,12 @@ argument-hint: "[status | continue | <milestone or topic>] - empty means continu
 Port all graphics/window usage into using my gfx DLL, but put it behind a Rust/cargo feature flag
 (`gfx`) so the old code is still working and left as is.
 
-- The gfx DLL: `$code_root_dir/Code2/General/gfx/gfx_dll/gfx` (C, CMake/autotools; public headers in
+- The gfx DLL: `$code_root_dir/dev/x/gfx/gfx_dll/gfx` (C, CMake/autotools; public headers in
   `include/gfx`, the DLL surface in `src/gfx_dll.h`, built into `bin/<Configuration>_x64`).
-- Example usage via Rust: `$code_root_dir/Code2/General/gfx/wc_clean_new_rs`, in particular
+- Example usage via Rust: `$code_root_dir/dev/x/gfx/wc_clean_new_rs`, in particular
   `src/gfx_interop.rs` (FFI bindings), `src/gfx_shader_def.rs` (the `.gfx` binary shader format),
   `src/gfx_shader_loader.rs` (loads `.gfx` shaders per backend) and `build.rs` (finds and copies
-  the library). `$code_root_dir/Code2/General/gfx/wow-rs-gfx` is an earlier port of a wgpu app to gfx
+  the library). `$code_root_dir/dev/x/gfx/wow-rs-gfx` is an earlier port of a wgpu app to gfx
   and shows the shader layout (`src/shaders*`, `sync_shaders.sh`); `wc_compiler_rs` compiles
   `.gfxs` sources into `.gfx` binaries.
 - `$code_root_dir` is `/home/jonas` on Linux and `C:\Users\jonas` on Windows unless the
@@ -77,7 +77,7 @@ feature flag, at parity with the wgpu path, and `GFX.md` exists (see "Finishing"
 ## Changes to the gfx DLL
 
 If any changes are needed inside the gfx DLL to make this work, create a new `gfx_benilla` inside
-`$code_root_dir/Code2/General/gfx/gfx_dll`, based on the original (`gfx_dll/gfx`, copied without its
+`$code_root_dir/dev/x/gfx/gfx_dll`, based on the original (`gfx_dll/gfx`, copied without its
 build outputs) but including the changes needed to make it work with benilla. Never edit
 `gfx_dll/gfx` itself.
 
@@ -89,7 +89,7 @@ build outputs) but including the changes needed to make it work with benilla. Ne
   cannot build here (win32, d3d11, d3d12 on Linux) is written carefully and said so in the commit
   and in `progress.md`.
 - Rebuild the library after each change and record the build command in `progress.md`.
-- The gfx folder (`Code2/General/gfx`) is its own git repository: commit the `gfx_benilla` changes
+- The gfx folder (`dev/x/gfx`) is its own git repository: commit the `gfx_benilla` changes
   there too, with a matching message and no co-author line.
 
 Also feel free to adjust the benilla code as needed (guarded behind the feature flag) to make the
