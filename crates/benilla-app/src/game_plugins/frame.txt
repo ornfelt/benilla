@@ -445,338 +445,340 @@ schedule PostStartup
   bevy_transform::systems::parallel::propagate_parent_transforms -> bevy_transform::systems::sync_simple_transforms
 
 schedule PostUpdate
-  0 bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
-  1 benilla_app::loading_screen::hold::hand_back_the_pointer
+  0 benilla_app::screen_fade::drive_cover
+  1 bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
   2 bevy_ui::accessibility::label_changed
   3 bevy_ui::accessibility::image_changed
   4 bevy_ui::accessibility::button_changed
-  5 benilla_app::loading_screen::hold::decide_present_hold
+  5 benilla_world::doodad_anim::play_carrier_animation
   6 benilla_world::model_fade::publish_model_alpha
   7 bevy_ui::stack::ui_stack_system
     in AmbiguousWithText, Stack
-  8 benilla_app::creature_anim::lod::gate_rig_animation
-  9 bevy_text::font_atlas_set::free_unused_font_atlases_system
-  10 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
+  8 bevy_text::font_atlas_set::free_unused_font_atlases_system
+  9 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
     in ComputeSlices
-  11 benilla_world::model_render::lazy::realize_bound
-  12 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
+  10 benilla_world::zfill::sync_zfill_twins
+  11 bevy_ecs::apply_deferred@11
+  12 benilla_world::doodad_anim::reroll_doodad_variation
+  13 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
     in ComputeSlices
-  13 benilla_app::entities::conform::conform_units
-  14 bevy_core_pipeline::core_3d::check_msaa
-  15 benilla_app::screen_fade::drive_cover
-  16 bevy_light::directional_light::validate_shadow_map_size
-  17 benilla_world::doodad_anim::play_carrier_animation
-  18 benilla_world::lighting::prop_probes::publish_prop_probes
-  19 benilla_app::target::highlight::apply_highlight
-  20 benilla_world::zfill::sync_zfill_twins
-  21 bevy_ecs::apply_deferred@21
-  22 benilla_world::straddle::sync_straddle_twins
-  23 benilla_world::doodad_anim::reroll_doodad_variation
-  24 benilla_world::doodad_anim::gate_doodad_anim
-  25 bevy_ecs::apply_deferred@25
-  26 bevy_animation::graph::thread_animation_graphs
+  14 benilla_app::target::highlight::apply_highlight
+  15 benilla_world::straddle::sync_straddle_twins
+  16 bevy_core_pipeline::core_3d::check_msaa
+  17 benilla_world::model_render::lazy::realize_bound
+  18 benilla_app::loading_screen::hold::decide_present_hold
+  19 benilla_app::creature_anim::lod::gate_rig_animation
+  20 bevy_light::directional_light::validate_shadow_map_size
+  21 benilla_world::doodad_anim::gate_doodad_anim
+  22 bevy_ecs::apply_deferred@22
+  23 bevy_animation::graph::thread_animation_graphs
     in AnimationSystems
-  27 bevy_animation::transition::advance_transitions
+  24 bevy_animation::transition::advance_transitions
     in AnimationSystems
-  28 bevy_animation::advance_animations
+  25 bevy_animation::advance_animations
     in AnimationSystems
-  29 bevy_animation::animate_targets
+  26 bevy_animation::animate_targets
     in AnimationSystems
-  30 bevy_ecs::apply_deferred@30
-  31 bevy_animation::trigger_untargeted_animation_events
+  27 bevy_ecs::apply_deferred@27
+  28 benilla_world::rig_anim::pose::evaluate_rig_poses
     in AnimationSystems
-  32 bevy_render::mesh::inherit_weights
+  29 benilla_world::lighting::prop_probes::publish_prop_probes
+  30 bevy_render::mesh::inherit_weights
     in InheritWeightSystems
-  33 benilla_world::rig_anim::pose::evaluate_rig_poses
-    in AnimationSystems
-  34 bevy_render::camera::camera_system
+  31 bevy_render::camera::camera_system
     in CameraUpdateSystems
-  35 bevy_ecs::apply_deferred@35
-  36 bevy_animation::transition::expire_completed_transitions
-    in AnimationSystems
-  37 bevy_text::text::detect_text_needs_rerender<bevy_sprite::text2d::Text2d>
-    in Text2dUpdateSystems
-  38 bevy_ui::update::propagate_ui_target_cameras
-    in Prepare
-  39 bevy_ecs::apply_deferred@39
-  40 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  41 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  42 bevy_ecs::apply_deferred@42
-  43 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  44 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  45 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  46 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  47 bevy_ecs::apply_deferred@47
-  48 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiTargetCamera, ()>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  49 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiRenderTargetInfo, ()>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  50 bevy_sprite::text2d::update_text2d_layout
-    in Text2dUpdateSystems
-  51 benilla_app::creature_anim::twist::apply_body_twist
-    in PosePost
-  52 benilla_world::rig_anim::global_seq::apply_global_sequences
-    in PosePost
-  53 bevy_light::cluster::add_clusters
+  32 benilla_app::loading_screen::input::hand_back_the_covered_pointer
+  33 benilla_app::loading_screen::hold::hand_back_the_pointer
+    in PointerHandBack
+  34 bevy_light::cluster::add_clusters
     in AddClusters
-  54 benilla_world::rig_anim::compose::compose_rig_models
+  35 benilla_app::entities::conform::conform_units
+  36 bevy_animation::trigger_untargeted_animation_events
+    in AnimationSystems
+  37 bevy_ecs::apply_deferred@37
+  38 bevy_animation::transition::expire_completed_transitions
+    in AnimationSystems
+  39 bevy_text::text::detect_text_needs_rerender<bevy_sprite::text2d::Text2d>
+    in Text2dUpdateSystems
+  40 bevy_ui::update::propagate_ui_target_cameras
+    in Prepare
+  41 bevy_ecs::apply_deferred@41
+  42 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  43 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  44 bevy_ecs::apply_deferred@44
+  45 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  46 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  47 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  48 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  49 bevy_ecs::apply_deferred@49
+  50 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiTargetCamera, ()>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  51 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiRenderTargetInfo, ()>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  52 bevy_sprite::text2d::update_text2d_layout
+    in Text2dUpdateSystems
+  53 benilla_app::creature_anim::twist::apply_body_twist
+    in PosePost
+  54 benilla_world::rig_anim::global_seq::apply_global_sequences
+    in PosePost
+  55 benilla_world::rig_anim::compose::compose_rig_models
     in RigModelPass
-  55 benilla_app::portrait::glue_booth::seat_on_stage_bones
-  56 bevy_ecs::apply_deferred@56
-  57 bevy_ui::widget::image::update_image_content_size_system
+  56 benilla_app::portrait::glue_booth::seat_on_stage_bones
+  57 bevy_ecs::apply_deferred@57
+  58 bevy_ui::widget::image::update_image_content_size_system
     in AmbiguousWithText, AmbiguousWithUpdateText2dLayout, Content
-  58 bevy_text::text::detect_text_needs_rerender<bevy_ui::widget::text::Text>
+  59 bevy_text::text::detect_text_needs_rerender<bevy_ui::widget::text::Text>
     in Content
-  59 bevy_ui::widget::text::measure_text_system
+  60 bevy_ui::widget::text::measure_text_system
     in Content
-  60 bevy_ui::layout::ui_layout_system
+  61 bevy_ui::layout::ui_layout_system
     in Layout
-  61 bevy_ui::widget::viewport::update_viewport_render_target_size
+  62 bevy_ui::widget::viewport::update_viewport_render_target_size
     in AmbiguousWithText, AmbiguousWithUpdateText2dLayout, PostLayout
-  62 bevy_ui::widget::text::text_system
+  63 bevy_ui::widget::text::text_system
     in PostLayout
-  63 bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::asset_events
+  64 bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_asset::folder::LoadedFolder>::asset_events_condition
-  64 bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::asset_events
+  65 bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_asset::assets::LoadedUntypedAsset>::asset_events_condition
-  65 bevy_asset::assets::Assets<()>::asset_events
+  66 bevy_asset::assets::Assets<()>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<()>::asset_events_condition
-  66 bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::asset_events
+  67 bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_scene::dynamic_scene::DynamicScene>::asset_events_condition
-  67 bevy_asset::assets::Assets<bevy_scene::scene::Scene>::asset_events
+  68 bevy_asset::assets::Assets<bevy_scene::scene::Scene>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_scene::scene::Scene>::asset_events_condition
-  68 bevy_asset::assets::Assets<bevy_shader::shader::Shader>::asset_events
+  69 bevy_asset::assets::Assets<bevy_shader::shader::Shader>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_shader::shader::Shader>::asset_events_condition
-  69 bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::asset_events
+  70 bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_render::storage::ShaderStorageBuffer>::asset_events_condition
-  70 bevy_asset::assets::Assets<bevy_image::image::Image>::asset_events
+  71 bevy_asset::assets::Assets<bevy_image::image::Image>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_image::image::Image>::asset_events_condition
-  71 bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::asset_events
+  72 bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_mesh::mesh::Mesh>::asset_events_condition
-  72 bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::asset_events
+  73 bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_mesh::skinning::SkinnedMeshInverseBindposes>::asset_events_condition
-  73 bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::asset_events
+  74 bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_image::texture_atlas::TextureAtlasLayout>::asset_events_condition
-  74 bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::asset_events
+  75 bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_sprite_render::mesh2d::color_material::ColorMaterial>::asset_events_condition
-  75 bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::asset_events
+  76 bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>::asset_events_condition
-  76 bevy_asset::assets::Assets<bevy_text::font::Font>::asset_events
+  77 bevy_asset::assets::Assets<bevy_text::font::Font>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_text::font::Font>::asset_events_condition
-  77 bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::asset_events
+  78 bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::pbr_material::StandardMaterial>::asset_events_condition
-  78 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::asset_events
+  79 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>::asset_events_condition
-  79 bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::asset_events
+  80 bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::medium::ScatteringMedium>::asset_events_condition
-  80 bevy_asset::assets::Assets<bevy_animation::AnimationClip>::asset_events
+  81 bevy_asset::assets::Assets<bevy_animation::AnimationClip>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_animation::AnimationClip>::asset_events_condition
-  81 bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::asset_events
+  82 bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_animation::graph::AnimationGraph>::asset_events_condition
-  82 bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::asset_events
+  83 bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_gizmos::GizmoAsset>::asset_events_condition
-  83 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>::asset_events
+  84 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>::asset_events_condition
-  84 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>::asset_events
+  85 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>::asset_events_condition
-  85 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>::asset_events
+  86 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>::asset_events_condition
-  86 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>::asset_events
+  87 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>::asset_events_condition
-  87 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>::asset_events
+  88 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>::asset_events_condition
-  88 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>::asset_events
+  89 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>::asset_events_condition
-  89 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>::asset_events
+  90 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>::asset_events_condition
-  90 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>::asset_events
+  91 bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>::asset_events_condition
-  91 bevy_asset::assets::Assets<benilla_app::ui_pass::UiQuadMaterial>::asset_events
+  92 bevy_asset::assets::Assets<benilla_app::ui_pass::UiQuadMaterial>::asset_events
     in AssetEventSystems
     if bevy_asset::assets::Assets<benilla_app::ui_pass::UiQuadMaterial>::asset_events_condition
-  92 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>
-  93 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::mesh2d::color_material::ColorMaterial>
-  94 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<benilla_app::ui_pass::UiQuadMaterial>
-  95 bevy_mesh::components::mark_3d_meshes_as_changed_if_their_assets_changed
-  96 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
-  97 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
-  98 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
-  99 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
-  100 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
-  101 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
-  102 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
-  103 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
-  104 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
-  105 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
-  106 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
-  107 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
-  108 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
-  109 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
-  110 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
-  111 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
-  112 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
-  113 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
-  114 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
-  115 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
-  116 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
-  117 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
-  118 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
-  119 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
-  120 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
-  121 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
-  122 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::pbr_material::StandardMaterial>
-  123 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
-  124 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
-  125 bevy_transform::systems::mark_dirty_trees
+  93 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::tilemap_chunk::tilemap_chunk_material::TilemapChunkMaterial>
+  94 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<bevy_sprite_render::mesh2d::color_material::ColorMaterial>
+  95 bevy_sprite_render::mesh2d::material::check_entities_needing_specialization<benilla_app::ui_pass::UiQuadMaterial>
+  96 bevy_mesh::components::mark_3d_meshes_as_changed_if_their_assets_changed
+  97 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
+  98 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
+  99 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
+  100 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WdlExt>>
+  101 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
+  102 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
+  103 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::StarExt>>
+  104 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
+  105 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
+  106 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sun::materials::CelestialExt>>
+  107 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
+  108 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
+  109 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::clouds::layer::CloudExt>>
+  110 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
+  111 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
+  112 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_world::sky::SkyExt>>
+  113 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
+  114 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
+  115 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::WowModelExt>>
+  116 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
+  117 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
+  118 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::TerrainExtension>>
+  119 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
+  120 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, bevy_pbr::decal::forward::ForwardDecalMaterialExt>>
+  121 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
+  122 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::pbr_material::StandardMaterial>
+  123 bevy_pbr::material::mark_meshes_as_changed_if_their_materials_changed<bevy_pbr::pbr_material::StandardMaterial>
+  124 bevy_pbr::material::check_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
+  125 bevy_pbr::render::light::check_light_entities_needing_specialization<bevy_pbr::extended_material::ExtendedMaterial<bevy_pbr::pbr_material::StandardMaterial, benilla_assets::materials::LiquidExt>>
+  126 bevy_transform::systems::mark_dirty_trees
     in Propagate@1
-  126 bevy_transform::systems::parallel::propagate_parent_transforms
+  127 bevy_transform::systems::parallel::propagate_parent_transforms
     in Propagate@1
-  127 bevy_transform::systems::sync_simple_transforms
+  128 bevy_transform::systems::sync_simple_transforms
     in Propagate@1
-  128 benilla_world::lighting::global_light::build_light_data
-  129 bevy_gizmos::light::draw_all_lights
+  129 benilla_world::lighting::global_light::build_light_data
+  130 bevy_gizmos::light::draw_all_lights
     if <bevy_gizmos::light::LightGizmoPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
-  130 bevy_gizmos::light::draw_lights
-  131 bevy_ui::accessibility::calc_bounds
-  132 bevy_ui::update::update_clipping_system
-  133 benilla_app::nameplates::place_nameplates
-  134 benilla_app::quest_markers::re_seat_cards
-  135 benilla_app::bowstring::draw_bowstrings
+  131 bevy_gizmos::light::draw_lights
+  132 bevy_ui::accessibility::calc_bounds
+  133 bevy_ui::update::update_clipping_system
+  134 benilla_app::nameplates::place_nameplates
+  135 benilla_app::quest_markers::re_seat_cards
+  136 benilla_app::bowstring::draw_bowstrings
     in BillboardPlace
-  136 benilla_app::fishing_line::draw_fishing_lines
+  137 benilla_app::fishing_line::draw_fishing_lines
     in BillboardPlace
-  137 benilla_world::billboard::billboard_joint_palette
+  138 benilla_world::billboard::billboard_joint_palette
     in BillboardPlace
-  138 benilla_world::sun::follow::follow_stars
+  139 benilla_world::sun::follow::follow_stars
     in BillboardPlace
-  139 bevy_light::cascade::clear_directional_light_cascades
+  140 bevy_light::cascade::clear_directional_light_cascades
     in UpdateDirectionalLightCascades
-  140 bevy_light::cascade::build_directional_light_cascades
+  141 bevy_light::cascade::build_directional_light_cascades
     in UpdateDirectionalLightCascades
-  141 benilla_app::raid_marks::place_raid_marks
-  142 bevy_camera::visibility::update_frusta
+  142 benilla_app::raid_marks::place_raid_marks
+  143 bevy_camera::visibility::update_frusta
     in UpdateFrusta
-  143 benilla_world::skybox::follow_camera
+  144 benilla_world::skybox::follow_camera
     in BillboardPlace
-  144 benilla_world::sun::follow::follow_moons
+  145 benilla_world::sun::follow::follow_moons
     in BillboardPlace
-  145 benilla_world::clouds::layer::follow_cloud_dome
+  146 benilla_world::clouds::layer::follow_cloud_dome
     in BillboardPlace
-  146 benilla_world::sky::follow_camera
+  147 benilla_world::rig_anim::compose::finalize_rig_worlds
     in BillboardPlace
-  147 benilla_world::exterior_cull::apply_exterior_cull
+  148 benilla_world::billboard::face_billboards
+    in BillboardPlace
+  149 bevy_ecs::apply_deferred@149
+  150 benilla_world::particles::buffer::begin_effect_frame
+    in BillboardPlace
+  151 benilla_app::target::reticle::push_reticle
+  152 benilla_app::target::ring::push_ring
+  153 benilla_app::footprints::push_footprints
+  154 benilla_app::blob_shadow::push_shadows
+  155 benilla_app::pipe_warm::warm_effect_lane
+  156 benilla_world::water_fx::push_water_foam
+  157 benilla_world::liquid::drift::push_drift
+  158 benilla_world::weather::precip::push_precip
+  159 benilla_world::ground_fx::update_ground_fx_decals
+    in BillboardPlace
+  160 benilla_world::particles::wire_child_emitters
+    in BillboardPlace
+  161 benilla_world::ribbons::simulate_ribbons
+    in BillboardPlace
+  162 benilla_app::weapon_trail::draw_weapon_trails
+    in BillboardPlace
+  163 benilla_app::entities::chain_beam::simulate_chain_beams
+    in BillboardPlace
+  164 bevy_ecs::apply_deferred@164
+  165 benilla_world::particles::sim::simulate_particles
+    in BillboardPlace
+  166 bevy_ecs::apply_deferred@166
+  167 benilla_world::particles::model::update_model_particles
+    in BillboardPlace
+  168 benilla_world::sky::follow_camera
+    in BillboardPlace
+  169 benilla_world::exterior_cull::apply_exterior_cull
     in ExteriorCullSet
-  148 benilla_world::liquid::surface::hide_liquid_surfaces
+  170 benilla_world::liquid::surface::hide_liquid_surfaces
     if <benilla_world::liquid::LiquidPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
-  149 bevy_camera::visibility::reset_view_visibility
+  171 bevy_camera::visibility::reset_view_visibility
     in VisibilityPropagate
-  150 bevy_camera::visibility::visibility_propagate_system
+  172 bevy_camera::visibility::visibility_propagate_system
     in VisibilityPropagate
-  151 benilla_world::rig_anim::compose::finalize_rig_worlds
-    in BillboardPlace
-  152 benilla_world::billboard::face_billboards
-    in BillboardPlace
-  153 bevy_ecs::apply_deferred@153
-  154 benilla_world::particles::buffer::begin_effect_frame
-    in BillboardPlace
-  155 benilla_app::target::reticle::push_reticle
-  156 benilla_app::target::ring::push_ring
-  157 benilla_app::footprints::push_footprints
-  158 benilla_app::blob_shadow::push_shadows
-  159 benilla_app::pipe_warm::warm_effect_lane
-  160 benilla_world::water_fx::push_water_foam
-  161 benilla_world::liquid::drift::push_drift
-  162 benilla_world::weather::precip::push_precip
-  163 benilla_world::ground_fx::update_ground_fx_decals
-    in BillboardPlace
-  164 benilla_world::particles::wire_child_emitters
-    in BillboardPlace
-  165 benilla_world::ribbons::simulate_ribbons
-    in BillboardPlace
-  166 benilla_app::weapon_trail::draw_weapon_trails
-    in BillboardPlace
-  167 benilla_app::entities::chain_beam::simulate_chain_beams
-    in BillboardPlace
-  168 bevy_ecs::apply_deferred@168
-  169 benilla_world::particles::sim::simulate_particles
-    in BillboardPlace
-  170 bevy_ecs::apply_deferred@170
-  171 benilla_world::particles::model::update_model_particles
-    in BillboardPlace
-  172 bevy_sprite::text2d::calculate_bounds_text2d
+  173 bevy_sprite::text2d::calculate_bounds_text2d
     in CalculateBounds, Text2dUpdateSystems
-  173 bevy_sprite::calculate_bounds_2d
+  174 bevy_sprite::calculate_bounds_2d
     in CalculateBounds
-  174 bevy_camera::visibility::calculate_bounds
+  175 bevy_camera::visibility::calculate_bounds
     in CalculateBounds
-  175 benilla_world::sun::follow::follow_sun
+  176 benilla_world::sun::follow::follow_sun
     in BillboardPlace
-  176 bevy_ecs::apply_deferred@176
-  177 benilla_world::rig_palette::compute_rig_palettes
-  178 benilla_world::rig_rider::write_rig_riders
-  179 benilla_world::rig_palette::publish_rig_palettes
-  180 bevy_camera::visibility::range::check_visibility_ranges
+  177 bevy_ecs::apply_deferred@177
+  178 benilla_world::rig_palette::compute_rig_palettes
+  179 benilla_world::rig_rider::write_rig_riders
+  180 benilla_world::rig_palette::publish_rig_palettes
+  181 bevy_camera::visibility::range::check_visibility_ranges
     in CheckVisibility
-  181 bevy_camera::visibility::check_visibility
+  182 bevy_camera::visibility::check_visibility
     in CheckVisibility
-  182 benilla_world::model_render::order::link_m2_batches
-  183 benilla_world::static_gx::bake::flush_static_gx
-  184 benilla_world::static_gx::cull::cull_cells
-  185 benilla_world::static_gx::render::publish_gx_world
-  186 bevy_light::directional_light::update_directional_light_frusta
+  183 benilla_world::model_render::order::link_m2_batches
+  184 benilla_world::static_gx::bake::flush_static_gx
+  185 benilla_world::static_gx::cull::cull_cells
+  186 benilla_world::static_gx::render::publish_gx_world
+  187 bevy_light::directional_light::update_directional_light_frusta
     in UpdateLightFrusta
-  187 bevy_light::cluster::assign::assign_objects_to_clusters
+  188 bevy_light::cluster::assign::assign_objects_to_clusters
     in AssignLightsToClusters
-  188 bevy_ecs::apply_deferred@188
-  189 benilla_world::model_render::order::refresh_m2_links
-  190 bevy_light::spot_light::update_spot_light_frusta
+  189 bevy_ecs::apply_deferred@189
+  190 benilla_world::model_render::order::refresh_m2_links
+  191 bevy_light::spot_light::update_spot_light_frusta
     in UpdateLightFrusta
-  191 bevy_light::point_light::update_point_light_frusta
+  192 bevy_light::point_light::update_point_light_frusta
     in UpdateLightFrusta
-  192 bevy_light::check_dir_light_mesh_visibility
+  193 bevy_light::check_dir_light_mesh_visibility
     in CheckLightVisibility
-  193 bevy_light::check_point_light_mesh_visibility
+  194 bevy_light::check_point_light_mesh_visibility
     in CheckLightVisibility
-  194 bevy_ecs::apply_deferred@194
-  195 bevy_camera::visibility::mark_newly_hidden_entities_invisible
+  195 bevy_ecs::apply_deferred@195
+  196 bevy_camera::visibility::mark_newly_hidden_entities_invisible
     in MarkNewlyHiddenEntitiesInvisible
-  196 bevy_gizmos::aabb::draw_all_aabbs
+  197 bevy_gizmos::aabb::draw_all_aabbs
     if <bevy_gizmos::aabb::AabbGizmoPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
-  197 bevy_gizmos::aabb::draw_aabbs
+  198 bevy_gizmos::aabb::draw_aabbs
   set AddClusters
   set AmbiguousWithText
   set AmbiguousWithUpdateText2dLayout
@@ -794,6 +796,7 @@ schedule PostUpdate
   set InheritWeightSystems
   set Layout
   set MarkNewlyHiddenEntitiesInvisible
+  set PointerHandBack
   set PosePost
   set PostLayout
   set Prepare
@@ -844,6 +847,7 @@ schedule PostUpdate
   CalculateBounds -> bevy_light::check_dir_light_mesh_visibility
   CalculateBounds -> bevy_light::check_point_light_mesh_visibility
   CameraUpdateSystems -> Prepare
+  CameraUpdateSystems -> benilla_app::loading_screen::input::hand_back_the_covered_pointer
   CameraUpdateSystems -> bevy_light::cascade::clear_directional_light_cascades
   CameraUpdateSystems -> bevy_light::cluster::add_clusters
   CameraUpdateSystems -> bevy_light::cluster::assign::assign_objects_to_clusters
@@ -905,6 +909,7 @@ schedule PostUpdate
   WmoPvsSet -> benilla_world::exterior_cull::apply_exterior_cull
   benilla_app::creature_anim::lod::gate_rig_animation -> AnimationSystems
   benilla_app::entities::conform::conform_units -> Propagate@1
+  benilla_app::loading_screen::input::hand_back_the_covered_pointer -> PointerHandBack
   benilla_app::nameplates::place_nameplates -> CheckVisibility
   benilla_app::portrait::glue_booth::seat_on_stage_bones -> Propagate@1
   benilla_app::quest_markers::re_seat_cards -> BillboardPlace
