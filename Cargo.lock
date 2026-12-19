@@ -578,6 +578,10 @@ name = "benilla-bytes"
 version = "0.3.1"
 
 [[package]]
+name = "benilla-collision"
+version = "0.3.1"
+
+[[package]]
 name = "benilla-dbc"
 version = "0.3.1"
 dependencies = [
@@ -682,6 +686,7 @@ dependencies = [
  "benilla-movie",
  "libc",
  "roxmltree",
+ "rustc-hash 2.1.2",
 ]
 
 [[package]]
@@ -709,6 +714,7 @@ version = "0.3.1"
 dependencies = [
  "avian3d",
  "benilla-assets",
+ "benilla-collision",
  "benilla-formats",
  "benilla-gfx",
  "benilla-wmo",
