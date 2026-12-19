@@ -789,6 +789,7 @@ schedule PostUpdate
   set CalculateBounds
   set CameraUpdateSystems
   set CheckLightVisibility
+    if benilla_world::world_plugins::any_bevy_light
   set CheckVisibility
   set ComputeSlices
   set Content
