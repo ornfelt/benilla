@@ -1,5 +1,6 @@
 in 0 vec2 uv
 in 1 vec4 color
+in 2 vec2 uv_b
 
 out 0 vec4 color
 
@@ -22,14 +23,23 @@ constant 1 draw_block
 	vec4 uv_offset_cutoff_mode
 }
 sampler 0 2d base_color_texture
+sampler 1 2d mask_texture
 
-// The fragment stage of `benilla-world/src/shaders/star.wgsl`: premultiplied white at the base
-// colour's alpha (texel alpha x the per-frame `base_color` alpha x vertex alpha), raw gamma.
+// The fragment stage of `benilla-world/src/shaders/star.wgsl`: the batch's texel x the per-frame
+// `base_color` (white, its alpha the star curve's fade) x vertex colour, times the second stage
+// (`StarExt::mask`, white for a one-texture batch) on UV set 1, premultiplied in raw gamma. An
+// additive batch (`AlphaMode::Add`, mode 4) rides the premultiplied blend with alpha 0, so it adds
+// `rgb x a` and covers nothing.
 
 fs_output gfx_main(fs_input gfx_input)
 {
 	fs_output gfx_output;
-	float a = base_color.w * gfx_sample(base_color_texture, gfx_input.uv).w * gfx_input.color.w;
-	gfx_output.color = vec4(a, a, a, a);
+	vec4 c = base_color * gfx_sample(base_color_texture, gfx_input.uv) * gfx_input.color;
+	c = c * gfx_sample(mask_texture, gfx_input.uv_b);
+	float mode = uv_offset_cutoff_mode.w;
+	float cover = c.w;
+	if (mode > 3.5 && mode < 4.5)
+		cover = 0.0;
+	gfx_output.color = vec4(c.x * c.w, c.y * c.w, c.z * c.w, cover);
 	return gfx_output;
 }

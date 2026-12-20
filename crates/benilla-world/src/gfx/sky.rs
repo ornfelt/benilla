@@ -17,6 +17,7 @@ use crate::sun::{CelestialMaterial, StarMaterial};
 const POSITION: VertexInput = VertexInput::new(Mesh::ATTRIBUTE_POSITION, [0.0; 4]);
 const UV: VertexInput = VertexInput::new(Mesh::ATTRIBUTE_UV_0, [0.0; 4]);
 const COLOR: VertexInput = VertexInput::new(Mesh::ATTRIBUTE_COLOR, [1.0; 4]);
+const UV_B: VertexInput = VertexInput::new(Mesh::ATTRIBUTE_UV_1, [0.0; 4]);
 
 pub const SKY: GfxProgram = GfxProgram {
     name: "sky",
@@ -34,9 +35,9 @@ pub const CELESTIAL: GfxProgram = GfxProgram {
 
 pub const STAR: GfxProgram = GfxProgram {
     name: "star",
-    inputs: &[POSITION, UV, COLOR],
+    inputs: &[POSITION, UV, COLOR, UV_B],
     params: 3,
-    samplers: 1,
+    samplers: 2,
 };
 
 pub const CLOUD: GfxProgram = GfxProgram {
@@ -90,15 +91,21 @@ pub fn describe_celestial(m: &CelestialMaterial) -> GfxMaterialDesc {
     }
 }
 
-/// The star patches: the base's rows 0-2 and texture.
+/// The star patches: the base's rows 0-2 and texture, then the extension's second stage
+/// (`StarExt::mask`, on UV set 1), white for a one-texture batch as the WGSL's fallback binds.
 pub fn describe_star(m: &StarMaterial) -> GfxMaterialDesc {
     let (rows, texture, alpha, mut state) = standard_rows(&m.base);
     state.raster_bias = 0;
     let mut params = [[0.0; 4]; MAX_PARAMS];
     params[..3].copy_from_slice(&rows);
+    let mask = m
+        .extension
+        .mask
+        .as_ref()
+        .map_or(GfxTextureSlot::White, |h| GfxTextureSlot::Image(h.id()));
     GfxMaterialDesc {
         program: STAR,
-        textures: [texture, WHITE[1], WHITE[2], WHITE[3]],
+        textures: [texture, mask, WHITE[2], WHITE[3]],
         params,
         alpha,
         cull: m.base.cull_mode,
