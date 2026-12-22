@@ -49,14 +49,17 @@ dev chords, so Ctrl+Shift+Q does nothing there, and only the console command swi
   `q3` or `wow`: `412 ups  11.4 yd/s q3`.
 - **On the ground.** VQ3 friction and acceleration (`pm_friction` 6, `pm_accelerate` 10,
   `pm_stopspeed` 100 ups). The top speed is still WoW's live speed (run, walk, backward, mounts and
-  buffs), so you can't run faster than normal; you only get there and stop a little less sharply.
+  buffs), so you can't run faster than normal; you only get there a little less sharply.
+  Friction works while a movement key is held: let go of them all and you stop at once, as with WoW
+  movement.
 - **Strafe jumping.** In the air, `pm_airaccelerate` 1 and no friction. Hold forward and a strafe
   key, and turn the view with the mouse toward the strafe side while in the air. Hold the right
   mouse button so the mouse turns the character, which also makes A/D strafe instead of turning.
   Swap the strafe key and turn direction from one jump to the next. Each jump adds speed: about
   410 ups after the first good one, about 1000 ups after ten.
 - **Bunny hopping.** Hold Space: you jump again on the frame after you land, so there is no ground
-  frame with friction between hops. Let go of Space to stop, and ground friction slows you down.
+  frame with friction between hops. Let go of Space to stop hopping: ground friction then slows
+  you to run speed while you hold a movement key, and with none held you stop at once.
 - **Walls.** A wall hit in the air takes the speed going into it, as in Quake 3, and never adds
   any.
 - **What stays WoW's.** Gravity, the jump height, swimming, roots, the hold after a teleport, and
