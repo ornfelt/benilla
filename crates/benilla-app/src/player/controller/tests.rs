@@ -1130,6 +1130,66 @@ fn a_standing_jump_keeps_its_air_nudge_for_a_key_pressed_mid_arc() {
     );
 }
 
+/// Quake 3 movement's auto-hop: a jump held through the arc takes off again on the frame after each
+/// landing, with the landing's packet between, and a release ends it. A body mounted and with no key
+/// down hops on too: the held jump is no press, so it is no flourish.
+#[cfg(feature = "q3_movement")]
+#[test]
+fn q3_a_held_jump_hops_again_on_the_frame_after_each_landing() {
+    use crate::net::MoveKind::{FallLand, Jump};
+    use benilla_protocol::field::{FIELD_UNIT_HEALTH, FIELD_UNIT_MOUNTDISPLAYID};
+    const HELD: usize = 170;
+    for mounted in [false, true] {
+        let mut client = Client::standing(Body::Own);
+        client
+            .app
+            .world_mut()
+            .resource_mut::<crate::bindings::BindingLatches>()
+            .hold_for_tests("JUMP");
+        let mut arcs = Vec::new();
+        for i in 0..2 * HELD {
+            let press = if i == 0 {
+                vec![Fire(FiredInput::Jump)]
+            } else {
+                vec![]
+            };
+            for (_, sent) in client.traced(vec![], press, |_| {}) {
+                if let Sent::Move(kind @ (Jump | FallLand), _) = sent {
+                    arcs.push((i, kind));
+                }
+            }
+            let world = client.app.world_mut();
+            if i == 0 && mounted {
+                // Mounted in the air, past the press the flourish would have taken.
+                let me = world.resource::<GuidIndex>().0[&ME];
+                let fields = benilla_protocol::ObjectFields::from_pairs(&[
+                    (FIELD_UNIT_HEALTH, 100),
+                    (FIELD_UNIT_MOUNTDISPLAYID, 1),
+                ]);
+                world.entity_mut(me).insert(crate::net::ObjectStore(fields));
+            }
+            if i == HELD {
+                *world.resource_mut::<crate::bindings::BindingLatches>() = Default::default();
+            }
+        }
+        // 170 frames of 16 ms hold three arcs of 0.83 s and a fourth's take-off.
+        let landings: Vec<usize> = arcs
+            .iter()
+            .filter(|(_, kind)| *kind == FallLand)
+            .map(|&(i, _)| i)
+            .collect();
+        assert_eq!(landings.len(), 4, "mounted {mounted}: {arcs:?}");
+        let mut hops = vec![(0, Jump)];
+        for &at in &landings {
+            hops.push((at, FallLand));
+            if at < HELD {
+                hops.push((at + 1, Jump));
+            }
+        }
+        assert_eq!(arcs, hops, "mounted {mounted}");
+    }
+}
+
 /// One frame with the spyglass's aura as `zoom` leaves it.
 fn scope_frame(client: &mut Client, zoom: Option<f32>) {
     let world = client.app.world_mut();
@@ -1167,4 +1227,24 @@ fn an_arrival_under_the_aura_selects_view_one() {
     let rig = client.app.world().resource::<CameraControl>();
     assert!(!rig.scoped);
     assert_eq!((rig.distance, rig.target_distance), (5.55, 5.55));
+}
+
+/// The gait pick and the clip's rate read the speed the direction bits select (`0x7c4c90(0)` at
+/// `0x5fd1fd` and `0x5fe2f0`), not the speed the body achieved: a body that a wall stops, or one
+/// falling at rest with the key held, keeps running in place. Here nothing is loaded under the
+/// body, so it is held and achieves nothing.
+#[test]
+fn the_animation_reads_the_speed_the_keys_select_whatever_the_body_achieved() {
+    let mut client = Client::new(Body::Own, |_| {});
+    client.frame(vec![], forward());
+    client.frame(forward(), vec![]);
+    let achieved = client.player().horiz_vel.length();
+    let world = client.app.world_mut();
+    let motion = world
+        .query_filtered::<&crate::creature_anim::MovementState, With<SelfPlayer>>()
+        .single(world)
+        .expect("the body carries its movement state");
+    assert_eq!(achieved, 0.0, "the held body moves nowhere");
+    assert_ne!(motion.flags & move_flags::FORWARD, 0, "the key is held");
+    assert_eq!(motion.speed, 7.0, "and the gait runs at the run speed");
 }

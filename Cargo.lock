@@ -399,6 +399,7 @@ dependencies = [
  "assert_no_alloc",
  "avian3d",
  "benilla-assets",
+ "benilla-collision",
  "benilla-formats",
  "benilla-gfx",
  "benilla-movie",

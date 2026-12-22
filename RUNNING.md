@@ -173,7 +173,6 @@ The panel's footer lists them too. The player build (`--no-default-features`) ha
 - **Weather**
 - **Sound**
 - **Net**
-- **Step-up**
 
 `WOW_PANEL=1` opens it at boot. `WOW_PERF_HUD=1` does the same for the HUD.
 

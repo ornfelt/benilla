@@ -129,6 +129,13 @@ impl BindingLatches {
     pub(crate) fn command_held(&self, command: &str) -> bool {
         self.latched.iter().any(|(_, c)| c == command)
     }
+
+    /// Latch `command` as a press would, for a test that drives the controller alone.
+    #[cfg(all(test, feature = "q3_movement"))]
+    pub(crate) fn hold_for_tests(&mut self, command: &str) {
+        self.latched
+            .push((Held::Key(KeyCode::Space), command.to_owned()));
+    }
 }
 
 /// The keys believed down, the reference's own list (`0x4248b3`): a press of a key on it is an
