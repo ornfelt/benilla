@@ -55,8 +55,8 @@ dev chords, so Ctrl+Shift+Q does nothing there, and only the console command swi
   mouse button so the mouse turns the character, which also makes A/D strafe instead of turning.
   Swap the strafe key and turn direction from one jump to the next. Each jump adds speed: about
   410 ups after the first good one, about 1000 ups after ten.
-- **Bunny hopping.** Hold Space: you jump again on the frame you land, so there is no ground frame
-  with friction between hops. Let go of Space to stop, and ground friction slows you down.
+- **Bunny hopping.** Hold Space: you jump again on the frame after you land, so there is no ground
+  frame with friction between hops. Let go of Space to stop, and ground friction slows you down.
 - **Walls.** A wall hit in the air takes the speed going into it, as in Quake 3, and never adds
   any.
 - **What stays WoW's.** Gravity, the jump height, swimming, roots, the hold after a teleport, and
@@ -64,7 +64,8 @@ dev chords, so Ctrl+Shift+Q does nothing there, and only the console command swi
 
 ## Tests
 
-The physics tests are in `q3move.rs`. The existing mover tests check WoW movement, so they turn
+The physics tests are in `q3move.rs`, and the ones that run it through the mover and the controller
+are next to theirs (`q3_*`). The existing mover tests check WoW movement, so they turn
 Quake 3 movement off for their own thread. Both builds should pass:
 
 ```powershell
