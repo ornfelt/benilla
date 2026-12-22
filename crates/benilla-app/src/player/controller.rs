@@ -285,9 +285,8 @@ pub(super) fn control(
         // The loot window's move-start close (`0x60e990`), run where its guard does.
         crate::ui_loot::MoveStartClose,
     ),
-    mut speed_capsule: (
+    mut frame_inputs: (
         Res<MoveSpeed>,
-        Res<PlayerCapsule>,
         // What the frame's mouse input handed on ([`sample_look`]).
         Res<LookSample>,
         Res<crate::ui_script::UiKeyboardCapture>,
@@ -344,8 +343,9 @@ pub(super) fn control(
         Option<ResMut<super::press::CallAutorun>>,
         Option<ResMut<crate::field_watch::NoticeLane>>,
     ),
-    // The world frame's live latches, where Quake 3 movement's auto-hop reads a held jump.
-    #[cfg(feature = "q3_movement")] latches: Res<crate::bindings::BindingLatches>,
+    // Quake 3 movement's auto-hop: the world frame's live latches, where it reads a held jump, and
+    // whether the last frame ended an arc on the ground.
+    #[cfg(feature = "q3_movement")] mut hop: (Res<crate::bindings::BindingLatches>, Local<bool>),
 ) {
     let (world, transports, child_of) = (&world_q.0, &world_q.1, &world_q.2);
     let Ok((mut cam_t, mut cam)) = cameras.single_mut() else {
@@ -354,16 +354,11 @@ pub(super) fn control(
     let mouse_motion = &pointer.0;
     let look_cfg = *pointer.1;
     let zoom_max = pointer.2.max;
-    let (move_speed, capsule, sample, ui_capture) = (
-        &speed_capsule.0,
-        &speed_capsule.1 .0,
-        &speed_capsule.2,
-        &speed_capsule.3,
-    );
-    let binds = &speed_capsule.4;
-    let view_subject = &speed_capsule.5;
-    let self_guid = speed_capsule.6 .0;
-    let scoped = &speed_capsule.7;
+    let (move_speed, sample, ui_capture) = (&frame_inputs.0, &frame_inputs.1, &frame_inputs.2);
+    let binds = &frame_inputs.3;
+    let view_subject = &frame_inputs.4;
+    let self_guid = frame_inputs.5 .0;
+    let scoped = &frame_inputs.6;
     // The aura's start and end, each a selected view (`0x5ff462`, `0x61236e` → `0x50d320`), and
     // the arrival's end, whose own create's `PostInit` may have made the start (`0x5deb44`).
     if scoped.active() != rig.scoped || scoped.arrival_end {
@@ -419,13 +414,13 @@ pub(super) fn control(
         mover,
     } = body_gates(
         body.single().ok().and_then(|(.., store, _, _, _, _)| store),
-        speed_capsule
-            .9
+        frame_inputs
+            .8
             .single()
             .is_some_and(|(.., embodied)| embodied),
-        &speed_capsule.11,
+        &frame_inputs.10,
         &world_q.6,
-        &speed_capsule.12,
+        &frame_inputs.11,
     );
     // `0x5145b0` now, for the key turn; its translate sibling waits for this frame's root edge.
     let may_turn = mover.may_turn(stunned);
@@ -505,9 +500,13 @@ pub(super) fn control(
         &mut world_q.5,
         self_guid,
         transports,
-        body.single()
-            .ok()
-            .map(|(_, t, ..)| (t.translation, server_ride::yaw_of(t.rotation))),
+        body.single().ok().map(|(_, t, state, ..)| {
+            (
+                t.translation,
+                server_ride::yaw_of(t.rotation),
+                state.map_or(0, |m| m.flags),
+            )
+        }),
         self_seat(&world_q.4),
     );
     let speed_acks = server_moves.speed_acks;
@@ -535,7 +534,13 @@ pub(super) fn control(
     let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or_zero();
 
     // On a transport, recompose the rider from the deck's pose this frame, before input integrates.
-    ride::carry(&mut player, &mut cam, transports, &world_q.4 .1);
+    ride::carry(
+        &mut player,
+        &mut cam,
+        transports,
+        &world_q.4 .1,
+        Some(&collide),
+    );
 
     if player.active && !player.detached {
         // The autorun toggle and the cast bar's self-cancel ran at the press, among the input
@@ -694,13 +699,13 @@ pub(super) fn control(
         walk::update(&mut player, &body, binds);
         // The stand state and the sheath toggle, which interlock; returns the committed stand.
         let reads = posture::PlayerReads {
-            control_lost: speed_capsule.8 .0,
+            control_lost: frame_inputs.7 .0,
         };
         let stand_now = posture::update(
             &mut player,
-            &mut speed_capsule.11,
+            &mut frame_inputs.10,
             &body,
-            &speed_capsule.9,
+            &frame_inputs.8,
             binds,
             &net.0,
             &mut commands,
@@ -708,7 +713,7 @@ pub(super) fn control(
             &mut net.13,
             &mut net.9,
             reads,
-            speed_capsule.10.as_deref().map(|t| &t.0),
+            frame_inputs.9.as_deref().map(|t| &t.0),
             moving,
             turned,
         );
@@ -753,19 +758,22 @@ pub(super) fn control(
         if let Some(surface) = surface_y {
             move_trace::swim(player.pos.y, surface, swimming, player.collision_height.0);
         }
-        // Quake 3 movement's auto-hop: jump held through an arc jumps again on the landing frame,
-        // which the mover takes as a take-off, so no friction frame comes between. Only an arc in
-        // progress re-arms it, never a swimmer, so the mounted flourish and the breach still need
-        // a press.
+        // Quake 3 movement's auto-hop: jump held through an arc jumps again on the frame after the
+        // landing, which the mover takes as a take-off, so no friction frame comes between. Only an
+        // arc in progress or just landed re-arms it, never a swimmer, so the mounted flourish and
+        // the breach still need a press.
         #[cfg(feature = "q3_movement")]
-        if crate::q3move::enabled()
-            && !swimming
-            && player.airborne_since.is_some()
-            && may_translate
-            && latches.command_held("JUMP")
-        {
-            want_jump = true;
-        }
+        let hopping = {
+            let just_landed = std::mem::take(&mut *hop.1);
+            crate::q3move::enabled()
+                && !swimming
+                && (just_landed || player.airborne_since.is_some())
+                && may_translate
+                && hop.0.command_held("JUMP")
+        };
+        #[cfg(not(feature = "q3_movement"))]
+        let hopping = false;
+        want_jump |= hopping;
         // Space while swimming is the Jump command (`0x7c6230`), once per press: it breaches at
         // the surface and hops about 1.6 yd below it, re-latching swim once the launch halves
         // (`0x7c5de0`). It clears SWIMMING before the mover, so this frame's mover, flags and wire
@@ -815,7 +823,7 @@ pub(super) fn control(
         // Its run wrote the latch the calls read (`0x5147fa` unable to turn, else `0x515010`
         // swimming under no TurnOrAction bit).
         if !may_turn || (swimming && follow_command & camera::follow_cmd::RIGHT_MOUSE == 0) {
-            if let Some(call) = speed_capsule.13.as_deref_mut() {
+            if let Some(call) = frame_inputs.12.as_deref_mut() {
                 call.frame_wrote();
             }
         }
@@ -832,7 +840,7 @@ pub(super) fn control(
         // plays MountSpecial (94) locally, then sends `CMSG_MOUNTSPECIAL_ANIM`; moving jumps;
         // turning in place eats the press. Airborne, the press falls through and the mover drops
         // it (the reference's ground-clearance test `0x605650`; the airborne arc stands in).
-        if want_jump && !moving && !swimming && player.airborne_since.is_none() {
+        if want_jump && !hopping && !moving && !swimming && player.airborne_since.is_none() {
             if let Ok((e, .., store, _, _, _, _)) = body.single() {
                 if store.is_some_and(|s| s.0.unit_mount_display_id() != 0) {
                     want_jump = false;
@@ -872,7 +880,7 @@ pub(super) fn control(
                 drunk,
             );
             swim::hand_off_pitch(&mut player, pitch);
-            if let Some(call) = speed_capsule.13.as_deref_mut() {
+            if let Some(call) = frame_inputs.12.as_deref_mut() {
                 call.frame_wrote();
             }
         }
@@ -889,7 +897,7 @@ pub(super) fn control(
                 swimming,
             };
             if swim::level_swim_pitch(&mut player, band, &dynamics.options, gates) {
-                if let Some(call) = speed_capsule.13.as_deref_mut() {
+                if let Some(call) = frame_inputs.12.as_deref_mut() {
                     call.frame_wrote();
                 }
             }
@@ -908,14 +916,16 @@ pub(super) fn control(
         } = if breach {
             // Jump while swimming (`0x7c6230`): falls unconditionally, seeded about 14% over a land
             // jump, and streams as a normal jump.
-            swim::breach_step(&mut player, &time, &collide, capsule)
+            swim::breach_step(&mut player, &time, &collide)
         } else if swimming {
+            // A swimmer is not falling: `StartSwimming` (`0x7c6e50`) ends the fall (`0x7c6290`)
+            // where the water takes the body.
+            mover::stop_reference_fall(&mut player);
             // One swimming frame; it also picks the presented pitch, levelled at the surface cap.
             let frame = swim::drive_step(
                 &mut player,
                 &time,
                 &collide,
-                capsule,
                 world,
                 surface_y,
                 (move_fwd, move_right),
@@ -940,7 +950,6 @@ pub(super) fn control(
                 &mut player,
                 &time,
                 &collide,
-                capsule,
                 moving,
                 dir,
                 speed,
@@ -999,6 +1008,10 @@ pub(super) fn control(
             now,
             launch_y,
         );
+        #[cfg(feature = "q3_movement")]
+        {
+            *hop.1 = landed;
+        }
         let anim_flags = gait::drive_body_heading(
             &mut player,
             pose_flags,
@@ -1017,7 +1030,9 @@ pub(super) fn control(
             swim_pitch,
             move_flags_now,
             anim_flags,
+            crate::net::current_speed(&speeds, anim_flags & !move_flags::SWIMMING),
             landed,
+            jumped && !knocked,
             stand_now,
         );
 
@@ -1089,6 +1104,7 @@ pub(super) fn control(
             held: player.settling,
             gated,
             mover: world_q.6.foreign_mover.or(self_guid),
+            input_owned: may_translate && !player.settling,
         };
         let precast_ended = movement_net::stream_self_movement(
             &net.0 .0,

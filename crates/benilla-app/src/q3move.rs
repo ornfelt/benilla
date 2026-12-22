@@ -8,7 +8,7 @@
 //! and the air slide clipping the velocity (`PM_SlideMove`), so forward + strafe with a mouse turn
 //! builds speed in the air as in Quake 3. The speeds stay WoW's: the wish speed is the live run,
 //! walk, backward or mounted speed, and gravity and the jump are WoW's. Holding jump hops again on
-//! the landing frame, with no friction frame between (the auto-hop is in the controller).
+//! the frame after the landing, with no friction frame between (the auto-hop is in the controller).
 //! Swimming, the settle hold, a root and a knockback's launch frame keep WoW's movement.
 //!
 //! On at start; the dev chord + `Q` (Ctrl+Shift+Q) or the `q3move [on|off]` console command
