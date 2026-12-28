@@ -121,6 +121,7 @@ pub mod frame_pace;
 #[cfg(feature = "gfx")]
 pub mod gfx;
 pub mod ground_fx;
+pub mod horizon;
 pub mod instance_tint;
 pub mod interact;
 pub mod interior;

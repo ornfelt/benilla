@@ -58,6 +58,8 @@ pub struct PlayerWmoRoom(pub Option<WmoRoom>);
 #[derive(Component, Clone, Copy, Default, PartialEq)]
 pub struct UnitWmoRoom {
     room: Option<WmoRoom>,
+    /// Out of a room, the building whose exterior group (`0x8`) it stands on: a street, a bridge.
+    street: Option<Entity>,
     /// Where the claim was last sampled, and the WMO-residency generation then: the re-test gate.
     at: Vec3,
     generation: u32,
@@ -69,13 +71,27 @@ impl UnitWmoRoom {
         self.room
     }
 
+    /// The building whose exterior floor it stands on, for the horizon, which links a unit to the
+    /// group it hit whatever that group's flags (`0x6a8b3a` → `0x6a92d0`).
+    pub(crate) fn street(&self) -> Option<Entity> {
+        self.street
+    }
+
+    /// A synthetic claim on a building's exterior floor, for tests.
+    #[cfg(test)]
+    pub(crate) fn on_street(building: Entity) -> Self {
+        Self {
+            street: Some(building),
+            ..Self::default()
+        }
+    }
+
     /// A synthetic claim for tests of a room consumer. Not `#[cfg(test)]`: the consumer under test
     /// is `benilla-app`'s, and a dependent crate does not compile this one's test cfg.
     pub fn claimed(room: WmoRoom) -> Self {
         Self {
             room: Some(room),
-            at: Vec3::ZERO,
-            generation: 0,
+            ..Self::default()
         }
     }
 }
@@ -310,9 +326,10 @@ pub(super) fn track_unit_interiors(
             .map(|b| transform.transform_point(Vec3::from(b.center)).y - pos.y)
             .unwrap_or(0.0)
             .max(ROOM_UNDER_FLOOR_TOLERANCE);
-        let room = room_at(&wmos, &instances, &streamer, &adt_tiles, pos, reach);
+        let (room, street) = room_at(&wmos, &instances, &streamer, &adt_tiles, pos, reach);
         let next = UnitWmoRoom {
             room,
+            street,
             at: pos,
             generation,
         };
@@ -336,7 +353,8 @@ pub(super) fn track_unit_interiors(
 pub(crate) const ROOM_UNDER_FLOOR_TOLERANCE: f32 = 2.0;
 
 /// The WMO room a world position stands in, by the faces-only ray; only on a miss, a second pass
-/// from `reach` higher finds a body whose origin sits below its floor.
+/// from `reach` higher finds a body whose origin sits below its floor. Out of a room, the building
+/// whose exterior floor the first ray hit.
 fn room_at(
     wmos: &Assets<WmoModel>,
     instances: &Query<(Entity, &WmoPortalInstance)>,
@@ -344,13 +362,21 @@ fn room_at(
     adt_tiles: &Assets<AdtTile>,
     feet_world: Vec3,
     reach: f32,
-) -> Option<WmoRoom> {
-    room_cast(wmos, instances, streamer, adt_tiles, feet_world, 0.0)
-        .or_else(|| room_cast(wmos, instances, streamer, adt_tiles, feet_world, reach))
+) -> (Option<WmoRoom>, Option<Entity>) {
+    let cast = |rise| room_cast(wmos, instances, streamer, adt_tiles, feet_world, rise);
+    let street = match cast(0.0) {
+        Some((room, false)) => return (Some(room), None),
+        Some((street, true)) => Some(street.instance),
+        None => None,
+    };
+    match cast(reach) {
+        Some((room, false)) => (Some(room), None),
+        _ => (None, street),
+    }
 }
 
 /// One faces-only room cast from `feet_world + rise`: the nearest hit across every placement
-/// ([`nearest_claim`]), a room when its group is not exterior.
+/// ([`nearest_claim`]) and whether its group is exterior, so no room.
 fn room_cast(
     wmos: &Assets<WmoModel>,
     instances: &Query<(Entity, &WmoPortalInstance)>,
@@ -358,7 +384,7 @@ fn room_cast(
     adt_tiles: &Assets<AdtTile>,
     feet_world: Vec3,
     rise: f32,
-) -> Option<WmoRoom> {
+) -> Option<(WmoRoom, bool)> {
     let probe_world = feet_world + Vec3::Y * (POSITION_PROBE_LIFT + rise);
     let placements: Vec<(Entity, &WmoPortalInstance)> = instances.iter().collect();
     nearest_claim(
@@ -370,10 +396,9 @@ fn room_cast(
         LightAttach::DownRay,
         EXTERIOR,
     )
-    .filter(|(claim, ..)| !claim.outdoor)
-    .map(|(claim, _, _, _, instance)| WmoRoom {
-        instance,
-        group: claim.group as u16,
+    .map(|(claim, _, _, _, instance)| {
+        let group = claim.group as u16;
+        (WmoRoom { instance, group }, claim.outdoor)
     })
 }
 
@@ -763,6 +788,7 @@ mod tests {
             doodads: Vec::new(),
             doodad_sets: Vec::new(),
             lights: Vec::new(),
+            bounds: [[0.0; 3]; 2],
             group_bounds: Vec::new(),
             group_own_boxes: Vec::new(),
             group_footprints: Vec::new(),
@@ -1141,15 +1167,28 @@ mod tests {
         assert_eq!(track(&mut world).0, keys(0, 202));
     }
 
-    /// A unit's room is the same nearest claim (`0x6a8a20` from its position).
+    /// A unit's room is the same nearest claim (`0x6a8a20` from its position); on an exterior group
+    /// it has none, and stands on that building's street.
     #[test]
     fn a_units_room_is_the_nearest_buildings() {
+        let (room, street, placed) = stand_over(0);
+        let nearest = WmoRoom {
+            instance: placed[1],
+            group: 0,
+        };
+        assert_eq!((room, street), (Some(nearest), None));
+        let (room, street, placed) = stand_over(EXTERIOR);
+        assert_eq!((room, street), (None, Some(placed[1])));
+    }
+
+    /// [`room_at`] over two stacked floors, the nearer one's group carrying `flags`.
+    fn stand_over(flags: u32) -> (Option<WmoRoom>, Option<Entity>, Vec<Entity>) {
         use bevy::ecs::system::RunSystemOnce;
         let (mut world, placed) = trackers_world(vec![
             floor_model(11, -5.0, 0, 101),
-            floor_model(22, -1.0, 0, 202),
+            floor_model(22, -1.0, flags, 202),
         ]);
-        let room = world
+        let (room, street) = world
             .run_system_once(
                 |wmos: Res<Assets<WmoModel>>,
                  instances: Query<(Entity, &WmoPortalInstance)>,
@@ -1166,13 +1205,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(
-            room,
-            Some(WmoRoom {
-                instance: placed[1],
-                group: 0
-            })
-        );
+        (room, street, placed)
     }
 
     /// The derived bounds cover only vertices a face references: an orphan must not inflate them.

@@ -71,6 +71,14 @@ impl WmoRoot {
         }
     }
 
+    /// The whole object's box (`MOHD+0x24`), WMO model space.
+    pub fn bounds(&self) -> [[f32; 3]; 2] {
+        match &self.parsed {
+            ParsedWmo::Root(r) => r.bounds,
+            _ => [[0.0; 3]; 2],
+        }
+    }
+
     /// The placed doodads (MODD) with names resolved; [`Self::doodad_sets`] index into it.
     pub fn doodads(&self) -> &[WmoDoodad] {
         &self.doodads
