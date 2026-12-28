@@ -171,6 +171,7 @@ struct GxItem {
 struct GxItemProp {
     set: u16,
     slot: Option<u16>,
+    sphere: (Vec3, f32),
 }
 
 /// One fader placement's exile seed and state, keyed by uniqueId and released by owner tile.
@@ -343,6 +344,8 @@ pub struct GxPropBatch {
     pub instance: Entity,
     pub groups: Arc<[u16]>,
     pub slot: Option<u16>,
+    /// The prop's world bounding sphere (its def's `+0x5c`, `+0x68`), for the horizon.
+    pub sphere: (Vec3, f32),
 }
 
 /// The fader half of [`GxBatch`]: the fade sphere and the bundle the exile respawns.
@@ -516,6 +519,7 @@ impl StaticGx {
             GxItemProp {
                 set: u16::try_from(set).expect("gx region under u16 referrer sets"),
                 slot: p.slot,
+                sphere: p.sphere,
             }
         });
         // A new fader is Steady until the scan classifies it the frame its cell bakes, before the
@@ -986,6 +990,7 @@ mod tests {
             instance,
             groups: Arc::clone(groups),
             slot,
+            sphere: (Vec3::ZERO, 1.0),
         };
         let mut b = batch(&g, Vec3::ZERO, None, ModelBlend::Opaque);
         b.shade = ShadeSel::Matte;

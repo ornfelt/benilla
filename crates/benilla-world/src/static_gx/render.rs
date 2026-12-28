@@ -70,6 +70,8 @@ pub(crate) struct GxCellDraw {
     pub groups: Vec<(u16, Aabb)>,
     /// A prop region's distinct referrer sets, indexed like `groups`.
     pub sets: Vec<std::sync::Arc<[u16]>>,
+    /// The world spheres of each set's doodads, indexed like `sets`, for the horizon.
+    pub set_spheres: Vec<Vec<(Vec3, f32)>>,
 }
 
 /// Marks the world camera, the one view the pass draws into, so no portrait-booth view gets

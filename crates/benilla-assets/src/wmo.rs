@@ -92,6 +92,8 @@ pub struct WmoModel {
     pub doodad_sets: Vec<WmoDoodadSet>,
     /// The root's MOLT fixture lights in WMO model space, spawned as point lights.
     pub lights: Vec<WmoLight>,
+    /// The root's own box (`MOHD+0x24`), in WMO model space.
+    pub bounds: [[f32; 3]; 2],
     /// Per-group MOGI interior flag and box, in WMO model space.
     pub group_bounds: Vec<WmoGroupInfo>,
     /// Per-group box of the group file's own MOGP header, WMO model space; `None` for a group whose
@@ -586,6 +588,7 @@ impl AssetLoader for WmoModelLoader {
             doodads: root.doodads().to_vec(),
             doodad_sets: root.doodad_sets().to_vec(),
             lights: parse_wmo_lights(&bytes),
+            bounds: root.bounds(),
             group_bounds: root.group_infos().to_vec(),
             group_own_boxes,
             doodad_base,

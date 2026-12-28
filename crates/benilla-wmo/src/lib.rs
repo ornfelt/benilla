@@ -22,6 +22,8 @@ pub struct WmoRoot {
     pub materials: Vec<Material>,
     /// Group count (`MOHD.nGroups`).
     pub n_groups: u32,
+    /// The whole object's box, model space (`MOHD+0x24`, kept at `0x6c39bc`).
+    pub bounds: [[f32; 3]; 2],
 }
 
 /// One MOMT material (the fields the renderer reads).
@@ -195,11 +197,17 @@ fn parse_root(b: &[u8]) -> Result<WmoRoot> {
         texture_offset_index_map: HashMap::new(),
         materials: Vec::new(),
         n_groups: 0,
+        bounds: [[0.0; 3]; 2],
     };
     for (magic, p) in chunks(b) {
         match &magic {
-            // MOHD: nTextures@0, nGroups@4
-            b"DHOM" => root.n_groups = p.u32_at(4).ok_or(Error::Truncated("MOHD"))?,
+            // MOHD: nTextures@0, nGroups@4, box@0x24
+            b"DHOM" => {
+                root.n_groups = p.u32_at(4).ok_or(Error::Truncated("MOHD"))?;
+                for (i, v) in root.bounds.as_flattened_mut().iter_mut().enumerate() {
+                    *v = p.f32_at(0x24 + 4 * i).ok_or(Error::Truncated("MOHD"))?;
+                }
+            }
             b"XTOM" => {
                 let (t, m) = parse_motx(p);
                 root.textures = t;
@@ -398,6 +406,9 @@ mod tests {
     fn root_parses_textures_materials_and_group_count() {
         let mut mohd = vec![0u8; 64];
         mohd[4..8].copy_from_slice(&7u32.to_le_bytes()); // nGroups
+        for (i, v) in [-1.0f32, -2.0, -3.0, 4.0, 5.0, 6.0].iter().enumerate() {
+            mohd[0x24 + 4 * i..0x28 + 4 * i].copy_from_slice(&v.to_le_bytes());
+        }
         let motx = b"a.blp\0\0b.blp\0";
         let mut momt = vec![0u8; 64];
         momt[8..12].copy_from_slice(&1u32.to_le_bytes()); // blend_mode
@@ -409,6 +420,7 @@ mod tests {
             panic!("expected a root");
         };
         assert_eq!(root.n_groups, 7);
+        assert_eq!(root.bounds, [[-1.0, -2.0, -3.0], [4.0, 5.0, 6.0]]);
         assert_eq!(
             root.textures,
             vec!["a.blp".to_string(), "b.blp".to_string()]

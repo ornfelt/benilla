@@ -363,6 +363,7 @@ pub fn spawn_model_entities(
                                     instance: *instance,
                                     groups: std::sync::Arc::clone(groups),
                                     slot: *slot,
+                                    sphere: (fade.center, fade.radius),
                                 }),
                                 None,
                             ))

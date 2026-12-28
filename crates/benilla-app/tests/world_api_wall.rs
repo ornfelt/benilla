@@ -115,6 +115,8 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("ffx_glow::GlueFfx", "record"),
     ("final_pass::FinalPassTarget", "record"),
     ("frame_pace::FrameStep", "record"),
+    ("horizon::Horizon", "wall"),
+    ("horizon::HorizonSet", "wall"),
     ("instance_tint::InstanceTintMirrors", "record"),
     ("instance_tint::InstanceTints", "record"),
     ("interact::DoodadOccluders", "wall"),
