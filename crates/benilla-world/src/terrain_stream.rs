@@ -874,6 +874,7 @@ fn stream_terrain(
                 c,
                 &t.placements,
                 merge::merge_enabled(),
+                |ground| wdt_index.is_some_and(|w| w.has_tile(ground.0 as u32, ground.1 as u32)),
             );
             // A retained-pass batch has no entity or blob, so its owner's items leave here or
             // never; the cells re-bake without them.
@@ -1580,7 +1581,8 @@ fn spawned_wmos(placements: &Placements) -> impl Iterator<Item = AssetId<WmoMode
 
 /// Hand the dead tile's surviving M2 placements to a still-loaded referrer and queue a respawn:
 /// their merged batches and welded hulls live with the owner tile and died with it. Only with the
-/// merge on; a WMO's prop blobs ride its own entity list.
+/// merge on; a WMO's prop blobs ride its own entity list. One whose ground tile is gone too, and is
+/// `authored` by the map, is held for it: the respawn reads the ground shade again.
 fn handoff_straddlers(
     commands: &mut Commands,
     tiles: &HashMap<(i32, i32), TileState>,
@@ -1588,6 +1590,7 @@ fn handoff_straddlers(
     dead: (i32, i32),
     uids: &[u32],
     merge_on: bool,
+    authored: impl Fn((i32, i32)) -> bool,
 ) {
     if !merge_on {
         return;
@@ -1654,8 +1657,12 @@ fn handoff_straddlers(
                 commands.entity(e).try_despawn();
             }
             p.spawned = false;
+            let ground = ground_tile(bevy_to_wow(p.transform.translation));
             placements.pending_spawns += 1;
             placements.unsettled.insert(uid);
+            if !tiles.contains_key(&ground) && authored(ground) {
+                placements.hold_for_ground(uid, ground);
+            }
         }
         handed += 1;
     }
@@ -1894,6 +1901,7 @@ mod straddler_tests {
                         dead,
                         &uids,
                         merge_on,
+                        |ground| ground == dead,
                     );
                 },
             )
@@ -1976,6 +1984,34 @@ mod straddler_tests {
         world.insert_resource(placements);
         run_handoff(&mut world, (3, 4), vec![7], true);
         assert!(world.resource::<Placements>().unsettled.contains(&7));
+    }
+
+    /// A straddler that stands on the dead tile waits for that tile's next request, or its respawn
+    /// would read the missing ground as lit.
+    #[test]
+    fn a_straddler_handed_off_its_ground_tile_waits_for_it() {
+        let mut world = World::new();
+        let e = world.spawn_empty().id();
+        let mut streamer = TerrainStreamer::default();
+        streamer.tiles.insert((3, 5), tile_listing(&[7]));
+        let mut placements = Placements::default();
+        let mut p = straddler((3, 4), vec![e]);
+        // `tile_to_world` gives the tile's north-west corner; step into the tile.
+        let (x, y) = benilla_formats::tile_to_world(3, 4);
+        p.transform.translation = wow_to_bevy([x - 10.0, y - 10.0, 0.0]);
+        placements.by_id.insert(7, p);
+        world.insert_resource(streamer);
+        world.insert_resource(placements);
+        run_handoff(&mut world, (3, 4), vec![7], true);
+        assert!(world.get_entity(e).is_err());
+        let mut placements = world.resource_mut::<Placements>();
+        assert_eq!(placements.by_id[&7].owner, (3, 5));
+        assert_eq!(placements.by_id[&7].awaits_ground, Some((3, 4)));
+        assert_eq!(placements.pending_spawns, 0);
+        assert!(placements.unsettled.is_empty());
+        assert_eq!(placements.wake_for_ground(|ground| *ground == (3, 4)), 1);
+        assert_eq!(placements.pending_spawns, 1);
+        assert!(placements.unsettled.contains(&7));
     }
 
     /// A doodad held for the ground tile it stands on is neither a pending spawn nor unsettled;
