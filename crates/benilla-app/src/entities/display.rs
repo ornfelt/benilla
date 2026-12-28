@@ -8,7 +8,8 @@ use benilla_assets::{
     M2Model, ModelAnimations, ModelEmitter, ModelSkeleton, ModelSubmesh, WmoModel,
 };
 use benilla_formats::{
-    CharSkinSlot, CollisionMesh, CreatureCatalog, GameObjectCatalog, ModelBlend, NpcAppearance,
+    CharSkinSlot, CollisionMesh, CreatureCatalog, CreatureModel, GameObjectCatalog, ModelBlend,
+    NpcAppearance,
 };
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::prelude::*;
@@ -222,32 +223,37 @@ impl DisplayModel {
     }
 
     /// Whether the display names a model file. An empty `parts` from a named model is that model's
-    /// answer, draw nothing; [`empty_display`] (no catalog row, a zero-scale row, no model path) is
-    /// an unresolved display, and earns the debug cube.
+    /// answer, draw nothing; [`empty_display`] (no catalog row, no model path) is an unresolved
+    /// display, and earns the debug cube.
     pub(super) fn names_a_model(&self) -> bool {
         !matches!(self.handle, ModelHandle::None)
     }
 }
 
-/// A creature display's M2, its skins filled at build; a missing or zero-scale row is empty.
+/// A creature display's M2, its skins filled at build; a missing row is empty.
 pub(super) fn new_creature_display(
     catalog: &CreatureCatalog,
     display_id: u32,
     asset_server: &AssetServer,
 ) -> DisplayModel {
-    match catalog.model(display_id) {
-        Some(m) if m.scale > 0.0 => DisplayModel {
-            handle: ModelHandle::M2(asset_server.load(m2_url(&m.model_path))),
-            dir: model_dir(&m.model_path).to_string(),
-            skins: m.textures,
-            npc_appearance: m.npc_appearance,
-            is_character_body: m
-                .model_path
-                .get(..10)
-                .is_some_and(|p| p.eq_ignore_ascii_case("character\\")),
-            ..empty_shell()
-        },
-        _ => empty_display(),
+    catalog
+        .model(display_id)
+        .map_or_else(empty_display, |m| creature_display(m, asset_server))
+}
+
+/// A resolved row's display, whatever its scale: `OBJECT_FIELD_SCALE_X` alone sizes a unit, whose
+/// own display scale is no part of its transform (`+0x98` is always 1.0, `0x613a1f`, `0x613fbf`).
+fn creature_display(m: CreatureModel, asset_server: &AssetServer) -> DisplayModel {
+    DisplayModel {
+        handle: ModelHandle::M2(asset_server.load(m2_url(&m.model_path))),
+        dir: model_dir(&m.model_path).to_string(),
+        skins: m.textures,
+        npc_appearance: m.npc_appearance,
+        is_character_body: m
+            .model_path
+            .get(..10)
+            .is_some_and(|p| p.eq_ignore_ascii_case("character\\")),
+        ..empty_shell()
     }
 }
 
@@ -638,6 +644,38 @@ mod tests {
         let (spider, cube) = got.expect("both load");
         assert!(!cube.is_empty(), "the cube has geometry");
         assert_eq!(spider, cube, "the missing model is the cube");
+    }
+
+    /// A row's scale never decides whether its model draws: a scale-0 row names its model, as any
+    /// other does, and is not the debug cube's.
+    #[test]
+    fn a_display_row_with_scale_0_names_its_model() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<benilla_assets::M2Model>();
+        let server = app.world().resource::<AssetServer>().clone();
+        for scale in [0.0, 1.0] {
+            let display = creature_display(
+                CreatureModel {
+                    model_path: "Creature\\Kobold\\Kobold.mdx".into(),
+                    scale,
+                    textures: [Some("KoboldSkin".into()), None, None],
+                    npc_appearance: None,
+                    blood_display: 0,
+                    blood_model: 0,
+                    collision_height: 0.0,
+                    collision_width: 0.0,
+                },
+                &server,
+            );
+            assert!(display.names_a_model(), "scale {scale}");
+            assert!(
+                display.parts.is_none(),
+                "scale {scale}: awaits its model's build"
+            );
+            assert_eq!(display.dir, "Creature\\Kobold");
+            assert_eq!(display.skins[0].as_deref(), Some("KoboldSkin"));
+        }
     }
 
     /// Both kinds carry the same empty `parts` once built, so only the handle tells a display that
