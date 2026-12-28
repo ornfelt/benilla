@@ -221,6 +221,20 @@ struct RigBuild {
     slot: u16,
 }
 
+/// Whether a new game object shows at once instead of over two seconds: one that takes its Spawn
+/// sets its alpha again, over 0 ms (`0x5f4259`-`0x5f426d`), so a duel flag comes down in full view.
+/// Any other fades in here; in the reference an animated type's slot 26 is its handler's
+/// `[+0x10] != 0` (`0x5f85e0`, `0x5f37e0`), whose value at the create hook is not settled.
+fn spawns_in_view(
+    store: Option<&ObjectStore>,
+    spawned: bool,
+    anims: Option<&benilla_assets::ModelAnimations>,
+) -> bool {
+    spawned
+        && store.is_some_and(|s| crate::go_anim::go_animates(s.0.gameobject_type_id()))
+        && anims.is_some_and(|a| a.owns(crate::go_anim::ANIM_SPAWN))
+}
+
 /// Attach a visual to each net entity without one, our own avatar included. The net bridge or the
 /// player controller owns the entity's transform; only its scale is set here.
 #[allow(clippy::type_complexity)]
@@ -237,6 +251,7 @@ pub(super) fn attach_entity_visuals(
             Has<crate::transport::TransportAnchor>,
             Option<&super::Arrival>,
             Has<super::live_display::ShownRebuild>,
+            Has<crate::net::SpawnCreate>,
         ),
         // A torn-down unit gets no model: the reference frees it at once (`0x464920`).
         (
@@ -258,7 +273,11 @@ pub(super) fn attach_entity_visuals(
     bones: Res<super::corpse::BonesModels>,
     // The geoset tables; absent, every geoset shows.
     characters: Option<Res<Characters>>,
-    stores: Query<&ObjectStore>,
+    // The units shown with no fade, by their slot 26 as they were created or brought back.
+    (stores, at_once): (
+        Query<&ObjectStore>,
+        Query<(), With<crate::net::ShownAtOnce>>,
+    ),
     // The character-skin build chain, nested for Bevy's 16-param system limit.
     skin_build: (
         Option<Res<SkinSections>>,
@@ -304,6 +323,7 @@ pub(super) fn attach_entity_visuals(
         anchored,
         arrival,
         shown_rebuild,
+        spawned,
     ) in &pending
     {
         if dropped.contains(&entity) {
@@ -692,8 +712,14 @@ pub(super) fn attach_entity_visuals(
                 idle_aabb,
                 now,
                 // A fresh visual fades in; a rebuild (`Reattached`: a mount transition, a display
-                // swap) spawns steady.
-                fade: if reattached {
+                // swap) spawns steady, as does one that shows at once, a mount with its rider.
+                fade: if reattached
+                    || at_once.contains(mount_body.map_or(entity, |m| m.host))
+                    || spawns_in_view(
+                        stores.get(entity).ok(),
+                        spawned,
+                        dm.and_then(|m| m.animations.as_ref()),
+                    ) {
                     JoinedFade::Steady
                 } else {
                     JoinedFade::Pending {
