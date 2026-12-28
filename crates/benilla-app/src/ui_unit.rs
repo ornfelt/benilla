@@ -844,6 +844,13 @@ impl benilla_ui::script::UnitIdentityRead for LiveIdentity<'_> {
     }
 }
 
+/// A gender byte on `UnitSex`'s scale: the index into `{2, 3, 1, 6}` (`0x808be4`), so 0 male is 2,
+/// 1 female is 3 and 2 neither is 1. The table has no bound; past its four entries there is nothing
+/// to read, so it stays the unset 0.
+pub(crate) fn unit_sex(gender: u8) -> u8 {
+    [2, 3, 1, 6].get(usize::from(gender)).copied().unwrap_or(0)
+}
+
 /// What a unit's descriptor alone answers ([`UnitObject`]), read off `store` with no table or
 /// cache: the snapshot's fields of it.
 pub(crate) fn unit_object(store: &ObjectStore) -> UnitObject {
@@ -960,13 +967,9 @@ impl UnitObjectRead for StoreObject<'_> {
     fn drunk(&self) -> u8 {
         self.0 .0.player_drunk_byte().unwrap_or(0)
     }
-    /// Gender byte 0 male, 1 female, on `UnitSex`'s scale: 2 male, 3 female, 0 unknown (nil).
+    /// The gender byte on `UnitSex`'s scale ([`unit_sex`]); 0 with no byte.
     fn sex(&self) -> u8 {
-        match self.0 .0.unit_gender() {
-            Some(0) => 2,
-            Some(1) => 3,
-            _ => 0,
-        }
+        self.0 .0.unit_gender().map_or(0, unit_sex)
     }
     /// What the stat getters read of any unit but the active player (`0x515940`, then the
     /// object's fields).
@@ -1421,6 +1424,29 @@ mod tests {
     use super::*;
     use crate::net::Reputations;
     use std::collections::HashMap;
+
+    /// `UnitSex` (`0x517e90`) indexes `{2, 3, 1, 6}` (`0x808be4`) with a unit's gender byte, so a
+    /// creature the server marks as neither sex (2) answers 1, not the male 2.
+    #[test]
+    fn unit_sex_answers_the_references_table_for_the_descriptors_byte() {
+        /// `UNIT_FIELD_BYTES_0`, whose byte 2 is the gender.
+        const BYTES_0: u16 = 36;
+        let mut script = UiScript::new().unwrap();
+        for (gender, answer) in [(0u32, 2), (1, 3), (2, 1), (3, 6)] {
+            let store = ObjectStore(benilla_protocol::ObjectFields::from_pairs(&[(
+                BYTES_0,
+                gender << 16,
+            )]));
+            let mut unit = UnitState::default();
+            unit.set_object(unit_object(&store));
+            script.set_unit("target", Some(unit));
+            assert_eq!(
+                script.eval::<i64>(r#"return UnitSex("target")"#).unwrap(),
+                answer,
+                "gender byte {gender}"
+            );
+        }
+    }
 
     /// `0x6243e0` raises `UNIT_COMBAT` for a displayed swing on a victim held as a unit, and
     /// returns past it for a swing `0x625e40` hides (`0x624414`).

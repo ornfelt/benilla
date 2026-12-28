@@ -399,9 +399,11 @@ fn refuse(
     items: &Items,
     net: &NetCommands,
     fail: CastFail,
+    me: Option<Entity>,
+    edits: &crate::creature_anim::UnitEdits,
 ) {
     let reaches = reaches_tail(&fail, spells, items, net);
-    core.report(fail, false, reaches);
+    core.report(fail, false, reaches, me, edits);
 }
 
 /// What a targeting-cursor click bound: what `BindLocation 0x6e60f0` or `BindTarget 0x6e5b40`
@@ -452,12 +454,27 @@ impl CastLadder<'_, '_> {
         report_stops_repeat(fail, me, &mut self.auto_repeat, &self.edits, &mut core);
     }
 
+    /// [`CastCore::report_line`] for a refusal of the ladder's.
+    fn report_line(&mut self, fail: CastFail) {
+        let me = self.self_player.single().ok().map(|(e, _)| e);
+        let mut core = CastCore {
+            pending: &mut self.pending,
+            queued_melee: &mut self.queued_melee,
+            ground: &mut self.ground,
+            reports: &mut self.reports,
+            net: &self.commands,
+            tutorials: self.tutorials.as_deref(),
+        };
+        core.report_line(fail, me, &self.edits);
+    }
+
     /// A refusal of the client's own through `ReportCastFailure 0x6e1a00`: its auto-repeat leg, its
     /// line, then its tail.
     pub(crate) fn report_local(&mut self, fail: CastFail) {
         self.stop_refused_repeat(&fail);
         let reaches = reaches_tail(&fail, self.spells.as_deref(), &self.items, &self.commands);
-        self.core().report(fail, false, reaches);
+        self.report_line(fail);
+        self.core().report_tail(fail, false, reaches);
     }
 
     /// `StopSpellTargeting 0x6e4900`; whether the cursor was up.
@@ -899,7 +916,7 @@ impl CastLadder<'_, '_> {
         let fail = CastFail::local(record, reason);
         self.stop_refused_repeat(&fail);
         let reaches = reaches_tail(&fail, self.spells.as_deref(), &self.items, &self.commands);
-        self.core().report_line(fail);
+        self.report_line(fail);
         Some(OwedRefusal {
             fail,
             reaches,
@@ -1075,7 +1092,7 @@ impl CastLadder<'_, '_> {
                 self.stop_refused_repeat(&fail);
                 let reaches =
                     reaches_tail(&fail, self.spells.as_deref(), &self.items, &self.commands);
-                self.core().report_line(fail);
+                self.report_line(fail);
                 return Some(CastStage::Refused {
                     fail,
                     reaches,
@@ -1530,7 +1547,7 @@ fn send_spell_cast(
             let fail = $fail;
             let me = self_player.single().ok().map(|(e, _)| e);
             report_stops_repeat(&fail, me, auto_repeat, edits, core);
-            refuse(core, spells, items, commands, fail);
+            refuse(core, spells, items, commands, fail, me, edits);
             return;
         }};
     }
@@ -1543,7 +1560,7 @@ fn send_spell_cast(
             let me = self_player.single().ok().map(|(e, _)| e);
             report_stops_repeat(&fail, me, auto_repeat, edits, core);
             let reaches = reaches_tail(&fail, spells, items, commands);
-            core.report_line(fail);
+            core.report_line(fail, me, edits);
             *sent = Some(CastStage::Refused {
                 fail,
                 reaches,
@@ -3859,8 +3876,18 @@ mod tests {
                 .expect("one-shot");
         };
 
+        // A running Auto Shot, whose key the shot's refusal leaves as it clears the arm (`0x6e1e45`).
+        world.resource_mut::<AutoRepeatActive>().0 = Some(75);
+        let me = world
+            .spawn((SelfPlayer, crate::creature_anim::AutoRepeatArmed))
+            .id();
         press(&mut world, 0);
         assert!(rx.try_recv().is_err(), "an empty quiver never sends");
+        crate::creature_anim::apply_unit_edits(&mut world);
+        assert!(!world
+            .entity(me)
+            .contains::<crate::creature_anim::AutoRepeatArmed>());
+        assert_eq!(world.resource::<AutoRepeatActive>().0, Some(75));
         assert_eq!(
             world.resource_mut::<CastReports>().take_refusals(),
             vec![CastFail::local_arg(SHOT, 0x2f, 2)]

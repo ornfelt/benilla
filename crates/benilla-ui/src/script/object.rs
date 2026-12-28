@@ -900,11 +900,12 @@ fn kind_method_registries(kind: Option<FrameKind>) -> &'static [&'static str] {
 /// `CreateFrame(kind, name?, parent?, inherits?)` (`0x7060b0`), the runtime frame factory.
 /// `inherits` names one template, applied after the frame is made
 /// ([`crate::loader::apply_template`]) so its `OnLoad` sees the frame's real name and its `$parent`
-/// resolves against the caller's name. The gates run in the reference's order, each a raise that
-/// creates nothing: the type and the parent's tag (the usage line), a table parent that is no
-/// frame, an unknown template (`Couldn't find inherited node`, `0x7061dd`), then an unknown type
-/// (`0x7062a0`). A known but unusable template (not virtual, or the wrong shape) only warns, since
-/// the lookup itself succeeded.
+/// resolves against the caller's name; with no `parent` argument, the first `parent=` up its chain
+/// is the frame's parent ([`crate::loader::attr_parent`]). The gates run in the reference's order,
+/// each a raise that creates nothing: the type and the parent's tag (the usage line), a table
+/// parent that is no frame, an unknown template (`Couldn't find inherited node`, `0x7061dd`), then
+/// an unknown type (`0x7062a0`). A known but unusable template (not virtual, or the wrong shape)
+/// only warns, since the lookup itself succeeded.
 pub(super) fn create_frame(
     lua: &Lua,
     (kind, name, parent, inherits): (Option<Value>, Option<Value>, Option<Value>, Option<Value>),
@@ -990,6 +991,28 @@ pub(super) fn create_frame(
     // The node build fails for a type no factory knows (`0x70628b` → `0x7062a0`, `0x872fa8`).
     let frame_kind = registered_frame_kind(lua, &kind)
         .ok_or_else(|| mlua::Error::runtime(format!("CreateFrame: Unknown frame type '{kind}'")))?;
+
+    // The node gets an empty `parent=` only when a parent is given (`0x706232`, `0x70623b`), so
+    // without one the builder takes the template chain's (`0x6ee390`-`0x6ee3c2`).
+    let parent_handle = match (parent_handle, template.as_deref()) {
+        (None, Some(t)) => {
+            let node = crate::framexml::inherits_node(&kind, t);
+            match crate::loader::attr_parent(lua, &node) {
+                Some(Ok(p)) => Some(frame_handle_of(lua, &p)?),
+                Some(Err(line)) => {
+                    // The reference discards the load's messages (`0x7062af`); the warning is ours.
+                    let mut model = lua.app_data_mut::<Model>().expect("model app_data");
+                    model.record_warning(format!(
+                        "CreateFrame(\"{kind}\", \"{}\", inherits=\"{t}\"): {line}",
+                        name.as_deref().unwrap_or(super::binding_abi::UNNAMED)
+                    ));
+                    None
+                }
+                None => None,
+            }
+        }
+        (given, _) => given,
+    };
 
     // A leading `$parent` in the name expands as in XML: `CreateFrame` sets `name=` on a synthetic
     // node (`0x70622d`) for the XML builder `0x6ee280`, so the name reaches `SetName` (`0x76c650`),

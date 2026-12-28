@@ -781,16 +781,6 @@ fn live_player_seat(world: &mut World) -> Option<crate::ui_unit::LivePlayerSeat>
     })
 }
 
-/// The wire's gender byte (0 male, 1 female) on `UnitSex`'s 2/3 scale, as `ui_unit::snapshot`
-/// maps the descriptor's; the record and the seat share it.
-fn roster_sex(gender: u8) -> u8 {
-    match gender {
-        0 => 2,
-        1 => 3,
-        _ => 0,
-    }
-}
-
 /// The local player record the UI loads under: our copy of the char-enum row the reference copies
 /// at the Enter World commit (layout on [`benilla_ui::script::PlayerRecord`]). Race and class go
 /// through the same lookups as [`seat_from_roster`]; the reference resolves them through
@@ -808,7 +798,7 @@ pub(crate) fn record_from_roster(
         name: row.name.clone(),
         race: race.map(|(n, f)| (n.to_string(), f.to_string())),
         class: class.map(|(n, f)| (n.to_string(), f.to_string())),
-        sex: roster_sex(row.gender),
+        sex: crate::ui_unit::unit_sex(row.gender),
     })
 }
 
@@ -824,7 +814,7 @@ pub(crate) fn seat_from_roster(
     let row = roster.pending_row()?;
     let race = names.race(row.race);
     let class = names.class(row.class);
-    let sex = roster_sex(row.gender);
+    let sex = crate::ui_unit::unit_sex(row.gender);
     Some(benilla_ui::script::UnitState {
         // Before the player object exists the reference answers `UnitExists("player")`
         // (`0x515fb0`) nil: the resolver reads the GUID from the object (`0x515994`), and the

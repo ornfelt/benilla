@@ -31,6 +31,8 @@ pub(crate) const REASON_TARGETS_DEAD: u8 = 0x65;
 const REASON_IN_PROGRESS: u8 = 0x61;
 /// `SPELL_FAILED_NEED_AMMO`.
 const REASON_NEED_AMMO: u8 = 0x2f;
+/// `SPELL_FAILED_NEED_AMMO_POUCH`.
+const REASON_NEED_AMMO_POUCH: u8 = 0x30;
 
 /// The edge a failure signals: `SPELLCAST_INTERRUPTED` (340) for `SPELL_FAILED_INTERRUPTED` and
 /// `_INTERRUPTED_COMBAT`, `SPELLCAST_FAILED` (339) for every other (`0x6e2238`, `0x6e4a24`).
@@ -283,18 +285,36 @@ impl CastCore<'_> {
     /// "Another action is in progress" (`0x6e2234`); anything else fires the failure's edge. Its
     /// auto-repeat leg (`0x6e1cd9`-`0x6e1cea`), ahead of the line, reads the key and our unit, so
     /// each caller runs it first: the ladder's refusals and the failed cast's handler.
-    pub(crate) fn report(&mut self, fail: CastFail, from_server: bool, reaches_tail: bool) {
-        self.report_line(fail);
+    pub(crate) fn report(
+        &mut self,
+        fail: CastFail,
+        from_server: bool,
+        reaches_tail: bool,
+        player: Option<Entity>,
+        edits: &crate::creature_anim::UnitEdits,
+    ) {
+        self.report_line(fail, player, edits);
         self.report_tail(fail, from_server, reaches_tail);
     }
 
     /// [`Self::report`]'s line (`0x6e1cca`-`0x6e21fc`): `UI_ERROR_MESSAGE` (`0x6e21dd`) and the
-    /// combat log's line (`0x6e21fc`), which signal ahead of the tail.
-    pub(crate) fn report_line(&mut self, fail: CastFail) {
+    /// combat log's line (`0x6e21fc`), which signal ahead of the tail. `player` is the active
+    /// player's object.
+    pub(crate) fn report_line(
+        &mut self,
+        fail: CastFail,
+        player: Option<Entity>,
+        edits: &crate::creature_anim::UnitEdits,
+    ) {
         // The player cleanup's switch, ahead of the line: `NEED_AMMO` triggers Ammunition
         // (`0x6e1cc3`-`0x6e1cca`).
         if fail.reason == REASON_NEED_AMMO {
             self.trigger_tutorial(crate::tutorial::id::AMMUNITION);
+        }
+        // Either ammo reason, for any spell, clears the player's auto-repeat arm and nothing else
+        // (`0x6e1e3d`-`0x6e1e45`).
+        if let (REASON_NEED_AMMO | REASON_NEED_AMMO_POUCH, Some(entity)) = (fail.reason, player) {
+            edits.push(crate::creature_anim::UnitEdit::DisarmAutoRepeat(entity));
         }
         self.reports.refused(fail);
     }
@@ -427,6 +447,7 @@ impl CursorCancel<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::creature_anim::UnitEdits;
     use crate::spell::CastCommit;
     use crate::ui_cast::CastReport;
 
@@ -650,8 +671,13 @@ mod tests {
         let (net, rx) = wire();
         let mut s = Slots::default();
         s.ground.enter_as(GRENADE, GRENADE_COMMIT, 0x02, false);
-        s.core(&net)
-            .report(CastFail::local(GRENADE, 0x59), false, true);
+        s.core(&net).report(
+            CastFail::local(GRENADE, 0x59),
+            false,
+            true,
+            None,
+            &UnitEdits::default(),
+        );
         assert_eq!(s.stream(), ["REFUSED 0x59", "FAILED"]);
         assert!(s.ground.active());
         assert!(cancels(&rx).is_empty());
@@ -664,11 +690,71 @@ mod tests {
         let (net, _rx) = wire();
         let mut s = Slots::default();
         s.tutorials.lock().apply_flags(&[0u8; 32]);
-        s.core(&net)
-            .report(CastFail::local(AUTO_SHOT, 0x59), false, true);
+        s.core(&net).report(
+            CastFail::local(AUTO_SHOT, 0x59),
+            false,
+            true,
+            None,
+            &UnitEdits::default(),
+        );
         assert!(s.tutorials.take_fired().is_empty(), "another reason");
-        s.core(&net)
-            .report(CastFail::local(AUTO_SHOT, 0x2f), true, false);
+        s.core(&net).report(
+            CastFail::local(AUTO_SHOT, 0x2f),
+            true,
+            false,
+            None,
+            &UnitEdits::default(),
+        );
         assert_eq!(s.tutorials.take_fired(), [0x2d], "published as 0x2c + 1");
+    }
+
+    /// The line's ammo arm (`0x6e1e3d`-`0x6e1e45`): reasons 0x2f and 0x30 clear the player's
+    /// auto-repeat arm for any spell, another reason leaves it, and the repeat's cast, its slot
+    /// and the wire are untouched.
+    #[test]
+    fn an_ammo_refusal_of_any_spell_clears_the_auto_repeat_arm_alone() {
+        use crate::creature_anim::{apply_unit_edits, AutoRepeatArmed, Casting};
+        for (reason, armed) in [(0x2f, false), (0x30, false), (0x31, true), (0x59, true)] {
+            let (net, rx) = wire();
+            let mut s = Slots::default();
+            s.core(&net).push(
+                AUTO_SHOT,
+                Held::Cast {
+                    item_flags: None,
+                    item: None,
+                },
+            );
+            s.stream();
+            let mut world = World::new();
+            world.init_resource::<UnitEdits>();
+            let me = world
+                .spawn((
+                    AutoRepeatArmed,
+                    Casting {
+                        spell_id: AUTO_SHOT,
+                        until: None,
+                    },
+                ))
+                .id();
+            let other = world.spawn(AutoRepeatArmed).id();
+            s.core(&net).report(
+                CastFail::local(FIREBALL, reason),
+                false,
+                true,
+                Some(me),
+                world.resource::<UnitEdits>(),
+            );
+            apply_unit_edits(&mut world);
+            assert_eq!(
+                world.get::<AutoRepeatArmed>(me).is_some(),
+                armed,
+                "{reason:#x}"
+            );
+            assert!(world.get::<AutoRepeatArmed>(other).is_some());
+            assert!(world.get::<Casting>(me).is_some());
+            assert_eq!(s.core(&net).slot(), Some(Inflight::Cast(AUTO_SHOT)));
+            assert_eq!(s.stream(), [format!("REFUSED {reason:#04x}")]);
+            assert!(rx.try_iter().next().is_none(), "nothing sent");
+        }
     }
 }

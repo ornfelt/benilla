@@ -250,11 +250,12 @@ fn offer_verdict(
     Offer::Send
 }
 
-/// `0x5e00e0`, the designer's opener, for `GetTabardInfo` with the registrar's guid `npc`
-/// (`0x4f5338`): nothing while the designer is open on that guid (`0x5e00e6`-`0x5e00fc`, so two
-/// zero guids send nothing), the refusal's key while the player's `UNIT_FIELD_DISPLAYID` is not its
-/// `UNIT_FIELD_NATIVEDISPLAYID` (`0x5e0102`-`0x5e0116`, error `0x130`), else the packet.
-fn tabard_vendor_activate(
+/// `0x5e00e0`, the designer's opener, for `GetTabardInfo` with the registrar's guid as `npc`
+/// (`0x4f5338`) and for a click on the designer `npc` (`0x5f051a`): nothing while the designer is
+/// open on that guid (`0x5e00e6`-`0x5e00fc`, so two zero guids send nothing), the refusal's key
+/// while the player's `UNIT_FIELD_DISPLAYID` is not its `UNIT_FIELD_NATIVEDISPLAYID`
+/// (`0x5e0102`-`0x5e0116`, error `0x130`), else the packet.
+pub(crate) fn tabard_vendor_activate(
     npc: u64,
     designer: u64,
     player: &ObjectStore,

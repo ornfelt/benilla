@@ -189,6 +189,37 @@ pub fn apply_template(lua: &mlua::Lua, wrapper: &Table, kind: &str, template: &s
     loader.report
 }
 
+/// The frame a node's `parent=` names: the node's own, else the first up its `inherits` chain
+/// (`0x6ee390`-`0x6ee3c4`), a present one ending the walk. `None` keeps the caller's default parent:
+/// no attribute, or an empty one (`0x6ee3c7`). `Err` is a miss's line (`0x8710f0`), which leaves the
+/// frame parentless (`0x6ee3ef`). The walk is silent: a missing template is the load's to log, after
+/// the frame is made (`0x769861`, inside slot 8).
+pub(crate) fn attr_parent(lua: &mlua::Lua, node: &Element) -> Option<Result<Table, String>> {
+    let model = || {
+        lua.app_data_ref::<crate::script::Model>()
+            .expect("model app_data")
+    };
+    let name = node.attr("parent").map(str::to_string).or_else(|| {
+        let model = model();
+        let chain = model.framexml_templates.borrow().inherited_levels(node);
+        chain
+            .iter()
+            .rev()
+            .find_map(|n| n.attr("parent"))
+            .map(str::to_string)
+    })?;
+    if name.is_empty() {
+        return None;
+    }
+    // The raw value goes to the by-name lookup `0x76c760` (at `0x6ee3e8`), no `$parent`. Only a
+    // frame counts: it asks the object at `[0]` for the Frame id (`0x6ee3c9`), so a global holding
+    // another object, a region or a Font, or none is a miss.
+    let found = lua.globals().get::<Table>(name.as_str()).ok().filter(|t| {
+        crate::script::object::decode_id(t).is_ok_and(|id| model().id_to_frame.contains_key(&id))
+    });
+    Some(found.ok_or_else(|| format!("Couldn't find frame parent: {name}")))
+}
+
 /// Join a FrameXML reference to its file's directory, lexically: `\` and `/` both separate, `..`
 /// walks up. A `..` above the root is kept, not clamped, so the provider can refuse the escape.
 pub fn join_ref(base: &str, path: &str) -> String {
@@ -761,42 +792,12 @@ impl Loader<'_> {
             return None;
         }
 
-        // 1a · `parent=` wins over the lexical parent: the node's own, else the first up its
-        //      `inherits` chain (`0x6ee390`-`0x6ee3c4`), a present one ending the walk. `0x6ee280`
-        //      hands the raw value to the by-name lookup `0x76c760` (at `0x6ee3e8`), no `$parent`.
-        //      A miss is logged and stores 0 over the default parent (`0x6ee3ef`), so the frame is
-        //      built parentless (`0x6ee408`); an empty `parent=""` keeps the default parent
-        //      silently (`0x6ee3c7`).
+        // 1a · `parent=` wins over the lexical parent ([`attr_parent`]). A miss is logged at severity
+        //      1 (`0x6ee3fa`) and stores 0 over the default parent (`0x6ee3ef`), so the frame is
+        //      built parentless (`0x6ee408`).
         //      `None`: no attribute, or an empty one. `Some(None)`: a miss, parentless and logged.
-        //      The walk is silent: a missing template is the load's to log, after `CreateFrame`
-        //      (`0x769861`, inside slot 8).
-        let parent_attr: Option<String> = raw.attr("parent").map(str::to_string).or_else(|| {
-            let model = self.model();
-            let templates = model.framexml_templates.borrow();
-            let chain = templates.inherited_levels(raw);
-            chain
-                .iter()
-                .rev()
-                .find_map(|n| n.attr("parent"))
-                .map(str::to_string)
-        });
-        let attr_parent: Option<Option<Table>> = parent_attr
-            .as_deref()
-            .filter(|name| !name.is_empty())
-            .map(|name| {
-                // Only a frame counts: `0x76c760` asks the object at `[0]` for the Frame id
-                // (`0x6ee3c9`), so a global holding another object, a region or a Font, or
-                // none is a miss.
-                let hit = self.lua().globals().get::<Table>(name).ok().filter(|t| {
-                    crate::script::object::decode_id(t)
-                        .is_ok_and(|id| self.model().id_to_frame.contains_key(&id))
-                });
-                if hit.is_none() {
-                    // `0x8710f0` at severity 1 (`0x6ee3fa`).
-                    self.status_warning(format!("Couldn't find frame parent: {name}"));
-                }
-                hit
-            });
+        let attr_parent: Option<Option<Table>> = attr_parent(self.lua, raw)
+            .map(|found| found.map_err(|line| self.status_warning(line)).ok());
         let parent = match &attr_parent {
             Some(resolved) => resolved.as_ref(),
             None => parent,
