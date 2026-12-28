@@ -199,6 +199,7 @@ pub(super) fn apply_server_moves(
     }
     // Cross-map worldport: snap, bump `CurrentMap` for the terrain streamer, ack if required.
     for w in worldports.read() {
+        player.placed_by_teleport = false;
         // A transfer ends any teleport hold, so its loading screen reaches the window.
         player.world_reload = false;
         let riding = w.transport_entry.is_some() && player.ride.is_some();
@@ -264,6 +265,7 @@ pub(super) fn apply_server_moves(
     // Same-map teleport: snap and echo the ack, without which the server freezes our movement.
     for t in teleports.read() {
         snap_near_teleport(player, &mut cam.yaw, t, time.elapsed_secs());
+        player.placed_by_teleport = !player.active;
         // The echo is the whole handshake: the reference echoes on its next movement tick
         // (`0x60e0a0`) and sends nothing else, and vmangos relocates us only when it lands
         // (`ExecuteTeleportNear`, `MovementHandler.cpp:237`).
@@ -347,8 +349,14 @@ pub(super) fn apply_server_moves(
     // the login (`first`) settles, flags a stale world and seats the camera.
     let seizing = !player.active || lock.reseat;
     if seizing {
-        if let Some((pos, yaw, incoming)) = self_pose {
+        if let Some((mut pos, mut yaw, incoming)) = self_pose {
             let first = !player.active;
+            // A teleport sent right after the login lands while the world still loads, acked: the
+            // create's pose, or its seat aboard, is where we were before it.
+            let teleported = std::mem::take(&mut player.placed_by_teleport) && first;
+            if teleported {
+                (pos, yaw) = (player.pos, player.face_yaw);
+            }
             lock.reseat = false;
             // A mover change tears down the outgoing mover's state, as the reference's
             // `SetActiveMover` (`0x6006e0`) resets its flags and click-to-move. A login needs none:
@@ -380,11 +388,10 @@ pub(super) fn apply_server_moves(
                 }
             }
             player.active = true;
-            let mut yaw = yaw;
             // 0x618b30: our create on a transport puts the mover in its frame, the deck-local
             // position and facing of the status's transport block (`0x7c6900`), boarded
             // (`0x618970`), never the login pose, which vmangos sends deck-local too.
-            if let Some(seat) = self_seat.filter(|_| first) {
+            if let Some(seat) = self_seat.filter(|_| first && !teleported) {
                 let local = wow_to_bevy(seat.local_pos);
                 let boat_yaw = seat.deck.rotation.to_euler(EulerRot::YXZ).0;
                 player.pos = seat.deck.translation + seat.deck.rotation * local;
@@ -1523,6 +1530,33 @@ mod claim_tests {
     /// Our body's server pose, which the control path seizes on a mover change.
     #[derive(Resource, Default)]
     struct SelfPose(Option<(Vec3, f32, u32)>);
+
+    /// A near teleport that lands before we take control, as one sent right after the login does
+    /// while the client still loads, is where control starts: the create's pose is the older one.
+    #[test]
+    fn a_teleport_before_the_first_control_outlives_the_create_pose() {
+        let created = Some((Vec3::new(1.0, 20.0, 2.0), 0.0, 0));
+        // The create is there in the teleport's frame, or a frame later.
+        for late in [false, true] {
+            let mut rounds = Rounds::new();
+            rounds
+                .world
+                .insert_resource(SelfPose(created.filter(|_| !late)));
+            rounds.world.write_message(TeleportMessage {
+                guid: ME,
+                counter: 0,
+                position: [500.0, 600.0, 70.0],
+                orientation: 1.5,
+            });
+            rounds.claims(&[]);
+            rounds.world.insert_resource(SelfPose(created));
+            rounds.claims(&[]);
+            let p = rounds.world.resource::<Player>();
+            assert!(p.active, "in control, late create {late}");
+            assert_eq!(p.pos, wow_to_bevy([500.0, 600.0, 70.0]), "late {late}");
+            assert_eq!(p.face_yaw, 1.5, "late {late}");
+        }
+    }
 
     /// `SetActiveMover` (`0x6006e0`) resets the incoming mover with `0x619d50(1)`, whose
     /// `0x617b00` starts a fall from rest (`0x619da9` → `0x7c61c0`): a possession and its end each
