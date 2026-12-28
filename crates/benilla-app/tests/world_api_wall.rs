@@ -168,6 +168,7 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("sky_order::Rung", "wall"),
     ("sun::SunGlare", "record"),
     ("terrain_stream::SPAWN_XY", "wall"),
+    ("terrain_stream::TerrainLod", "record"),
     ("terrain_stream::ViewFocus", "record"),
     ("terrain_stream::WorldLoadProgress", "wall"),
     ("thread_qos::QosClass", "record"),

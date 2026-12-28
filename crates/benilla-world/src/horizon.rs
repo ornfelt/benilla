@@ -24,21 +24,18 @@
 //! [0xc7cf20]`), column 8 when its y is (`[0xc7d11c] < [0xc7cf24]`); and the chunk files into its
 //! band by the corner `0x86b580[q]` = {0, 8, 0x88, 0x90}, `q` = `[0xc7f294]`, built from the same
 //! two compares (`0x681026` to `0x681059`). A row's vertices follow the chunk's drawn level
-//! (`[0x810f60]`, `[0x810f70]`).
-//!
-//! Deviation: every chunk adds all nine vertices of a row, level 3's, because every chunk here
-//! draws at level 3; the reference takes every second one past `lodDist`, where it also draws the
-//! coarser mesh. So a far edge can stand higher here, by at most the height it has over the coarser
-//! one's lower end, and hide a little more; it never stands above the ground drawn.
+//! (`[0x810f60]`, `[0x810f70]`): all nine at level 3, every second one at level 2
+//! ([`TerrainLod`]).
 
 use benilla_assets::coords::wow_to_bevy;
 use benilla_assets::AdtTile;
+use benilla_formats::CHUNK_LEVEL_FAR;
 use bevy::camera::primitives::{Aabb, Frustum};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
 use crate::exterior_cull::ExteriorCullSet;
-use crate::terrain_stream::{TerrainCell, TerrainStreamer};
+use crate::terrain_stream::{TerrainCell, TerrainLod, TerrainStreamer};
 use crate::view::{ViewDistance, WorldCamera};
 use crate::wmo_portal::{
     CameraInteriorClaim, ExteriorWindowReach, ExteriorWindows, Rect, UnitWmoRoom,
@@ -633,7 +630,14 @@ fn walk<'a>(
     chunks: impl Iterator<Item = Chunk<'a>>,
     in_view: impl Fn(Vec3, Vec3) -> bool,
 ) -> Walk {
-    walk_from(view, 0.0, occluder_far, chunks, in_view)
+    walk_from(
+        view,
+        tests::full_detail(),
+        0.0,
+        occluder_far,
+        chunks,
+        in_view,
+    )
 }
 
 /// `CullSceneChunks` (`0x683bf0`) over every band, front to back: a chunk all holes or out of view
@@ -642,6 +646,7 @@ fn walk<'a>(
 /// `0x683d67`).
 fn walk_from<'a>(
     view: &HorizonView,
+    lod: TerrainLod,
     occluder_near: f32,
     occluder_far: f32,
     chunks: impl Iterator<Item = Chunk<'a>>,
@@ -670,7 +675,7 @@ fn walk_from<'a>(
     let mut snapshots = Vec::with_capacity(BANDS + 1);
     for band in &bands {
         snapshots.push(buf);
-        let mut occluders: Vec<&Chunk> = Vec::new();
+        let mut occluders: Vec<(&Chunk, usize)> = Vec::new();
         for ch in band {
             let seen = cells.entry(ch.cell).or_default();
             if box_hidden(view, &buf, ch.b.min, ch.b.max, 0) {
@@ -687,15 +692,21 @@ fn walk_from<'a>(
             let center = (ch.b.min + ch.b.max) * 0.5;
             let depth = view.view_depth(center) - (ch.b.max - ch.b.min).length() * 0.5;
             if (occluder_near..occluder_far).contains(&depth) {
-                occluders.push(ch);
+                let step = if lod.level(depth) == CHUNK_LEVEL_FAR {
+                    2
+                } else {
+                    1
+                };
+                occluders.push((ch, step));
             }
         }
-        for ch in occluders {
+        for (ch, step) in occluders {
             stats.occluders += 1;
             let pick = |i: usize| view.screen(wow_to_bevy(ch.positions[i]));
-            let row: [[f32; 3]; 9] = std::array::from_fn(|k| pick(far_row * 17 + k));
+            let along = || (0..9).step_by(step);
+            let row: Vec<[f32; 3]> = along().map(|k| pick(far_row * 17 + k)).collect();
             insert(&mut buf, &row);
-            let column: [[f32; 3]; 9] = std::array::from_fn(|k| pick(k * 17 + far_col));
+            let column: Vec<[f32; 3]> = along().map(|k| pick(k * 17 + far_col)).collect();
             insert(&mut buf, &column);
         }
     }
@@ -728,6 +739,7 @@ struct WalkInputs {
     windows: ExteriorWindows,
     reach: Vec<f32>,
     farclip: f32,
+    lod: TerrainLod,
     eye: Option<(Mat4, Option<[f32; 4]>)>,
     /// The filed buildings: every resident placement but the camera's own (`0x6817c6`).
     buildings: Vec<(Entity, PlacementBox)>,
@@ -743,6 +755,7 @@ fn build_horizon(
     windows: Res<ExteriorWindows>,
     reach: Option<Res<ExteriorWindowReach>>,
     view_dist: Res<ViewDistance>,
+    lod: Option<Res<TerrainLod>>,
     cam: Query<(&GlobalTransform, &Projection), With<WorldCamera>>,
     streamer: Option<Res<TerrainStreamer>>,
     tiles: Option<Res<Assets<AdtTile>>>,
@@ -763,6 +776,7 @@ fn build_horizon(
         windows: windows.clone(),
         reach: reach.as_deref().map_or_else(Vec::new, |r| r.0.clone()),
         farclip: view_dist.farclip,
+        lod: lod.as_deref().copied().unwrap_or_default(),
         eye: cam.iter().next().map(|(t, p)| {
             let lens = match p {
                 Projection::Perspective(p) => Some([p.fov, p.aspect_ratio, p.near, p.far]),
@@ -881,6 +895,7 @@ fn build_horizon(
             let volume = window.as_ref().map_or(&full, |w| &w.frustum);
             let w = walk_from(
                 &view,
+                inputs.lod,
                 near,
                 view_dist.farclip - OCCLUDER_FAR_MARGIN,
                 chunks.iter().filter(|c| left[c.index]).copied(),

@@ -2873,6 +2873,7 @@ mod tests {
             .init_resource::<LootConfig>()
             .init_resource::<NameConfig>()
             .init_resource::<ClutterConfig>()
+            .init_resource::<benilla_world::terrain_stream::TerrainLod>()
             .init_resource::<MinimapZoom>()
             .init_resource::<BubbleConfig>()
             .init_resource::<ZoomLimit>()

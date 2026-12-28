@@ -174,7 +174,7 @@ pub(crate) fn all_rows() -> impl Iterator<Item = &'static Registered> {
 
 /// The host-backed CVars, one row per knob that has a reader: a host knob, or a Lua consumer
 /// such as the stock Video Options window's verbs. The reference's other script-visible CVars,
-/// which nothing here reads, are `super::inert::INERT`: `lodDist`, `footstepBias`,
+/// which nothing here reads, are `super::inert::INERT`: `footstepBias`,
 /// `mapObjLightLOD`, `SkyCloudLOD` and `DistCull` among them, which pfUI's `hdgraphic` writes.
 /// `maxLOD` is no 1.12 CVar and stays unregistered.
 pub(crate) const REGISTERED: &[Registered] = &[
@@ -818,9 +818,12 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("M2UseShaders", "1"),
     same("M2UsePixelShaders", "0"),
     // `lod` (`0x68848c`: name `0x8697d0`, "1", flags 1, callback `0x688920`, record `[0xc7f314]`),
-    // World LOD: bit 2 of `[0xc7b2a4]`, which gates the doodad LOD distance test at `0x6afb11`. No
-    // effect here: benilla has no doodad LOD swap, as `lodDist` above has no row.
+    // World LOD: bit 2 of `[0xc7b2a4]`, which gates the terrain chunk level's distance test at
+    // `0x6afb11`. The knob is `terrain_stream::TerrainLod`.
     same("lod", "1"),
+    // `lodDist` (`0x688524`, "100.0", callback `0x688ab0` into `[0x867960]`): the view depth past
+    // which a terrain chunk draws its 64-triangle mesh while `lod` is on; the same knob.
+    same("lodDist", "100.0").checked(benilla_ui::script::check_lod_dist),
     // `movie` (`0x402bf5`: name `0x82e74c`, "1", flags 0, record `[0x8826e0]`), Show movie on
     // startup: the startup puts the intro movies up while it is 1, setting it to "0"
     // (`0x402b3b`-`0x402b65`, `ui_script::glue::startup_screen`).
