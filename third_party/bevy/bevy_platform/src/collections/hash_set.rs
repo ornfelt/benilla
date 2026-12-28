@@ -202,6 +202,29 @@ where
     }
 }
 
+impl<T> HashSet<T, FixedHasher> {
+    /// Creates an empty [`HashSet`].
+    ///
+    /// Refer to [`new`](hb::HashSet::new) for further details.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// # use bevy_platform::collections::HashSet;
+    /// #
+    /// // Creates a HashSet with zero capacity.
+    /// let map = HashSet::new();
+    /// #
+    /// # let mut map = map;
+    /// # map.insert("foo");
+    /// # assert_eq!(map.get("foo"), Some("foo").as_ref());
+    /// ```
+    #[inline]
+    pub const fn new() -> Self {
+        Self::with_hasher(FixedHasher)
+    }
+}
+
 impl<T, S> HashSet<T, S> {
     /// Creates a new empty hash set which will use the given hasher to hash
     /// keys.

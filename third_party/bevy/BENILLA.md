@@ -915,7 +915,8 @@ the same repository's.
 - **`bevy_platform`'s forwarding API.** `HashMap` and `HashSet` are newtypes over hashbrown's
   maps that `Deref` to them, with an inherent method forwarding to each hashbrown method of the
   same name. The forwards go, apart from the three constructors something calls (`HashMap::new`,
-  and `with_hasher`/`with_capacity_and_hasher` on both types), which set the `FixedHasher`. Every
+  and `with_hasher`/`with_capacity_and_hasher` on both types), which set the `FixedHasher`
+  (`HashSet::new` is back since, "What came back"). Every
   call now reaches hashbrown's method through `Deref`, the method the forward called. Proved for
   each of the two cuts: every newtype method marked `#[deprecated]` before the cut gave the call
   sites (in the workspace with `--all-targets`, the `trace_chrome` builds and the tests of the
@@ -1386,6 +1387,13 @@ The merge of `main` through `0821f1c8` brought a caller of three more, restored 
   cut.
 
 They add no system, set or ordering themselves.
+
+The merge of `main` through `798aea49` brought a caller of one more, restored the same way:
+
+- `bevy_platform`: `HashSet::new` (`benilla-world`'s `static_gx/bake.rs`, the doodad spheres of a
+  prop set for the terrain horizon).
+
+It adds no system, set or ordering.
 
 ## How to check
 

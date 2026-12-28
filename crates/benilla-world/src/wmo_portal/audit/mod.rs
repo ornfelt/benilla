@@ -262,6 +262,7 @@ fn load_subject(internal: &str, site: Option<&Site>) -> Subject {
         doodads: Vec::new(),
         doodad_sets: Vec::new(),
         lights: Vec::new(),
+        bounds: [[0.0; 3]; 2],
         group_bounds: root.group_infos().to_vec(),
         // The interior minimap's alone, which the audit does not draw.
         group_own_boxes: Vec::new(),

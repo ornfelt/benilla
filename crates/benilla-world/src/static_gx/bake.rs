@@ -131,6 +131,7 @@ pub(super) fn flush_static_gx(mut gx: ResMut<StaticGx>, mut meshes: ResMut<Asset
         });
         let mut baked = bake_cell(&state.items, &mut meshes);
         baked.sets = state.sets.clone();
+        baked.set_spheres = set_spheres(&state.items, state.sets.len());
         debug!(
             "static-gx: props {instance} baked — {} item(s), {} set(s), {} vert(s)",
             state.items.len(),
@@ -139,6 +140,19 @@ pub(super) fn flush_static_gx(mut gx: ResMut<StaticGx>, mut meshes: ResMut<Asset
         );
         world.props.insert(instance, std::sync::Arc::new(baked));
     }
+}
+
+/// Each referrer set's doodad spheres, one per placement and not per batch.
+fn set_spheres(items: &[GxItem], sets: usize) -> Vec<Vec<(Vec3, f32)>> {
+    let mut out = vec![Vec::new(); sets];
+    let mut seen = bevy::platform::collections::HashSet::new();
+    for p in items.iter().filter_map(|i| i.prop.as_ref()) {
+        let (c, r) = p.sphere;
+        if seen.insert((p.set, c.to_array().map(f32::to_bits), r.to_bits())) {
+            out[usize::from(p.set)].push(p.sphere);
+        }
+    }
+    out
 }
 
 /// Whether a dirty region bakes now: after the short quiet window first, the long one once
@@ -317,7 +331,8 @@ fn bake_cell(items: &[GxItem], meshes: &mut Assets<Mesh>) -> render::GxCellDraw 
                 )
             })
             .collect(),
-        sets: Vec::new(), // filled by the flush for a prop region
+        sets: Vec::new(),        // filled by the flush for a prop region
+        set_spheres: Vec::new(), // likewise
         killed,
         killed_rev: 0,
     }
@@ -612,6 +627,7 @@ mod tests {
             instance,
             groups: Arc::clone(groups),
             slot,
+            sphere: (Vec3::ZERO, 1.0),
         };
         // Set B arrives first, so the dedup gives B index 0 and A index 1.
         let mut b = batch(&g, Vec3::new(1.0, 0.0, 1.0), None, ModelBlend::Opaque);
