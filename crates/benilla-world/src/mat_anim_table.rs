@@ -19,6 +19,9 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 /// is silent: the batch freezes at its seed. 2048 costs 32 KB per `wow_light`-layout buffer.
 pub(crate) const MAX_MAT_ANIM_SLOTS: usize = 2048;
 
+/// Rows [`MatAnimTable::alloc_spare`] leaves for the lanes that freeze without one.
+const RESERVED_SLOTS: usize = 512;
+
 /// Byte offset of the region in a `wow_light`-layout buffer, in `wow_model.wgsl`'s struct order.
 pub(crate) fn region_offset() -> u64 {
     crate::rig_palette::rig_origin_region_offset() + crate::rig_palette::rig_origin_region_bytes()
@@ -73,6 +76,13 @@ impl MatAnimTable {
         } else {
             None
         }
+    }
+
+    /// A slot for a caller that can write its material instead: `None` once only the reserve is
+    /// left, so a crowd of spell effects never freezes a texture that streams in after them.
+    pub fn alloc_spare(&mut self) -> Option<u16> {
+        let left = MAX_MAT_ANIM_SLOTS - self.next as usize + self.free.len();
+        (left > RESERVED_SLOTS).then(|| self.alloc()).flatten()
     }
 
     /// Slot `slot`'s row as last written, identity when out of range.
@@ -207,5 +217,17 @@ mod tests {
         assert!(t.alloc().is_none());
         t.free(slots[7]);
         assert_eq!(t.alloc(), Some(slots[7]));
+    }
+
+    #[test]
+    fn a_spare_slot_leaves_the_reserve() {
+        let mut t = MatAnimTable::default();
+        let spare: Vec<u16> = std::iter::from_fn(|| t.alloc_spare()).collect();
+        assert_eq!(spare.len(), MAX_MAT_ANIM_SLOTS - 1 - RESERVED_SLOTS);
+        assert!(t.alloc().is_some(), "the reserve still serves `alloc`");
+        t.free(spare[0]);
+        assert!(t.alloc_spare().is_none(), "a freed row refills it first");
+        t.free(spare[1]);
+        assert_eq!(t.alloc_spare(), Some(spare[1]));
     }
 }
