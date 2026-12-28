@@ -18,7 +18,8 @@
 //! bit `[missile+0x38] & 1`, set at the spawn (`0x60a4e8`) and by a reflection with no outcome
 //! (`0x61e19d`):
 //! - `0x61dc50`, a live target hit: wound, flinch and impact visual, no word; here
-//!   [`CastEventKind::Impact`].
+//!   [`CastEventKind::Impact`]. An arrow, bolt or thrown weapon then sticks in the target's
+//!   attachment for 5,000 ms (`0x61e7c0`; [`StuckMissile`]), fading over the last 2,000.
 //! - `0x61dd50`, a live target missed: the outcome word, `UNIT_COMBAT` and chat, then the
 //!   disposition; here [`MissileMiss`] and the Dodge clip, which a block and a deflection play
 //!   at launch instead, timed to the impact ([`launch_flight`]). A reflection (code 11) then turns
@@ -59,6 +60,7 @@ use crate::creature_anim::{
     GroundList, MissileSpawn,
 };
 use benilla_assets::m2_url;
+use benilla_world::model_fade::{fade_alpha, DespawnFade, ModelFade, ParentModel};
 use benilla_world::particles::OwnerLoss;
 
 use super::equipment::ItemDisplays;
@@ -82,6 +84,21 @@ const DEST_FALLBACKS: [u16; 2] = [0xf, 0x13];
 /// `AnimationData.dbc` InFlight, the sequence a projectile model plays in flight: a thrown weapon
 /// tumbles end over end and shows its trail only here; a model without it plays its first clip.
 const INFLIGHT_ANIM: u16 = 144;
+
+/// `AnimationData.dbc` Impact, which a missile plays as it sticks (`0x61e830`).
+const IMPACT_ANIM: u16 = 191;
+
+/// How long a stuck missile stays in its target (`0x1388` ms, pushed at `0x61dd16`), in seconds.
+const STUCK_SECS: f32 = 5.0;
+
+/// The end of that stay over which it fades (`0.0005` per ms, `0x80c698`), in seconds.
+const STUCK_FADE_SECS: f32 = 2.0;
+
+/// A stuck missile's own alpha `left` seconds before its expiry: `u³` of `u = left / 2 s`, clamped
+/// (`0x614c58`-`0x614cb4`), so opaque for 3 s and gone at the fifth.
+fn stuck_alpha(left: f32) -> f32 {
+    fade_alpha(0.0, 1.0, left / STUCK_FADE_SECS)
+}
 
 /// The missile's orientation for flight direction `f`, the reference's frame (`0x61e2a0`): model
 /// +X along the flight, side = up × dir, up = dir × side, so it never rolls however the flight
@@ -163,6 +180,24 @@ pub(super) struct Missile {
     /// The caster's ranged-weapon `SpellVisual`, resolved at GO, so a basic shot's impact kit
     /// resolves even if the caster despawns mid-flight.
     weapon_visual: Option<u32>,
+    /// A hit sticks in its target ([`MissileSpawn::sticks`]).
+    sticks: bool,
+}
+
+/// On a [`Missile`] that stuck in its target (`0x61e7c0`): the reference's node on the unit's
+/// `+0xb0` list. It hangs under the target's anchor, so it moves with the unit, and draws at the
+/// unit's alpha × its own [`stuck_alpha`]. It goes on its expiry, or with the unit's life or stay
+/// ([`free_stuck_missiles`]).
+#[derive(Component)]
+pub(super) struct StuckMissile {
+    target: Entity,
+    bone: u16,
+    /// Seconds to its expiry (`+0x50`).
+    left: f32,
+    /// The world pose it landed in, until it hangs on the anchor in that same frame.
+    landed: Option<Transform>,
+    /// [`IMPACT_ANIM`] has started; it waits for a model that was still loading at the hit.
+    played: bool,
 }
 
 /// The unit-side inputs of an attachment or marker position read: the base frame, the tables and
@@ -177,6 +212,12 @@ pub(super) type AttachPosQuery<'w, 's> = Query<
     ),
 >;
 
+/// The first of `tags` the model has, as its bone and offset.
+fn attach_point(bones: &BoneAttach, tags: impl IntoIterator<Item = u16>) -> Option<(u16, Vec3)> {
+    tags.into_iter()
+        .find_map(|tag| bones.points.get(&tag).copied())
+}
+
 /// A unit's attachment position through the tag cascade, else its base; `None` only when the unit
 /// is gone. Chain-beam endpoints use it too, as `0x6ec780` reads the same table the same way.
 pub(super) fn attach_world_pos(
@@ -187,9 +228,7 @@ pub(super) fn attach_world_pos(
 ) -> Option<Vec3> {
     let (base, bones, pose) = units.get(unit).ok()?;
     let point = bones.zip(pose).and_then(|(b, p)| {
-        let (bone, offset) = tags
-            .into_iter()
-            .find_map(|tag| b.points.get(&tag).copied())?;
+        let (bone, offset) = attach_point(b, tags)?;
         p.posed_point(joints.get(p.joints_root).ok()?, bone, offset)
     });
     Some(point.unwrap_or_else(|| base.translation()))
@@ -272,6 +311,7 @@ impl PendingMissiles {
             weapon_visual: None,
             missile_sound: None,
             awaits_release: true,
+            sticks: false,
         };
         app.world_mut()
             .resource_mut::<Self>()
@@ -429,9 +469,20 @@ pub(super) struct ArrivalOut<'w, 's> {
     clips: Query<'w, 's, &'static benilla_assets::ModelAnimations>,
 }
 
-/// The arrival hand-off, by the arms of the reference's per-tick dispatch `0x61e1d0` (module docs).
-/// Returns whether the missile flies on: a reflection turned back at its caster (`0x61e17b`),
-/// relaunched from `at` with its flight fitted again (`0x61ceb0`).
+/// What becomes of a missile that arrived.
+enum Arrival {
+    Freed,
+    /// A reflection turned back at its caster (`0x61e17b`), its flight fitted again (`0x61ceb0`).
+    FliesOn,
+    /// It sticks in `target` at an attachment on `bone` (`0x61dd16`).
+    Sticks {
+        target: Entity,
+        bone: u16,
+    },
+}
+
+/// The arrival hand-off at `at`, by the arms of the reference's per-tick dispatch `0x61e1d0`
+/// (module docs).
 fn arrival_handoff(
     missile: &mut Missile,
     at: Vec3,
@@ -439,7 +490,7 @@ fn arrival_handoff(
     joints: &Query<&GlobalTransform>,
     out: &mut ArrivalOut,
     play_seq: &mut crate::creature_anim::PlaySeq,
-) -> bool {
+) -> Arrival {
     // A fresh tick sorts the arrival after the frame's packet handlers, as the reference plays it.
     let spell_id = missile.spell_id;
     let mut event = |entity, kind| CastEvent {
@@ -451,13 +502,22 @@ fn arrival_handoff(
     };
     match missile.aim {
         Aim::Unit {
-            target, miss: None, ..
+            target,
+            dest_tag,
+            miss: None,
         } => {
             let kind = CastEventKind::Impact {
                 weapon_visual: missile.weapon_visual,
                 wound: true,
             };
             out.impacts.write(event(target, kind));
+            // It needs an attachment and a model that has it (`0x61dcf5`, `0x61e7da`).
+            if let (true, Ok((_, Some(bones), Some(_)))) = (missile.sticks, units.get(target)) {
+                let tags = dest_tag.into_iter().chain(DEST_FALLBACKS);
+                if let Some((bone, _)) = attach_point(bones, tags) {
+                    return Arrival::Sticks { target, bone };
+                }
+            }
         }
         Aim::Unit {
             target,
@@ -487,10 +547,10 @@ fn arrival_handoff(
                     miss: (missile.reflect != 0).then_some(code),
                 };
                 let Some(to) = aim_point(missile.aim, units, joints) else {
-                    return false; // the caster is gone
+                    return Arrival::Freed; // the caster is gone
                 };
                 launch_flight(missile, at, to, out);
-                return true;
+                return Arrival::FliesOn;
             }
         }
         Aim::Ground(_) => {
@@ -527,7 +587,7 @@ fn arrival_handoff(
             }
         }
     }
-    false
+    Arrival::Freed
 }
 
 /// Launch one queued GO from `launch`: a missile per target and one per shot at the point, each
@@ -576,6 +636,7 @@ fn launch_go(
             // An invisible flight has no parts to wait on.
             parts_spawned: go.key.is_none(),
             weapon_visual: go.spawn.weapon_visual,
+            sticks: go.spawn.sticks,
         };
         launch_flight(&mut missile, launch, aim, out);
         let dir = (aim - launch).normalize_or(-Vec3::Z);
@@ -765,6 +826,7 @@ pub(super) fn attach_missile_models(
             EffectHost {
                 parent: None,
                 on_owner_loss: OwnerLoss::Free,
+                mesh_fades: missile.sticks,
             },
             // A `CMissile`, not a `CEffect`: no kit stage and no Birth/Hold/Decay, one sequence.
             None,
@@ -785,11 +847,11 @@ pub(super) fn attach_missile_models(
 }
 
 /// The reference's arrive-on-time step `0x61e2a0`: each frame covers `dt / remaining time` of the
-/// gap to the live aim; at the deadline the missile snaps there, hands off and despawns.
+/// gap to the live aim; at the deadline the missile snaps there, hands off and despawns or sticks.
 pub(super) fn move_missiles(
     mut commands: Commands,
     time: Res<Time>,
-    mut missiles: Query<(Entity, &mut Missile, &mut Transform)>,
+    mut missiles: Query<(Entity, &mut Missile, &mut Transform), Without<StuckMissile>>,
     units: AttachPosQuery,
     joints: Query<&GlobalTransform>,
     mut out: ArrivalOut,
@@ -826,16 +888,26 @@ pub(super) fn move_missiles(
             // The arrival stops the flight sound (`0x61e204`); a relaunch's first step starts it
             // again (`0x61e78f`).
             sounds.write(MissileSound::Stop { entity });
-            if arrival_handoff(&mut missile, aim, &units, &joints, &mut out, &mut play_seq) {
-                if let Some(kit_sound) = missile.missile_sound {
-                    sounds.write(MissileSound::Start {
-                        entity,
-                        kit_sound,
-                        pos: aim,
+            match arrival_handoff(&mut missile, aim, &units, &joints, &mut out, &mut play_seq) {
+                Arrival::Freed => commands.entity(entity).despawn(),
+                Arrival::FliesOn => {
+                    if let Some(kit_sound) = missile.missile_sound {
+                        sounds.write(MissileSound::Start {
+                            entity,
+                            kit_sound,
+                            pos: aim,
+                        });
+                    }
+                }
+                Arrival::Sticks { target, bone } => {
+                    commands.entity(entity).insert(StuckMissile {
+                        target,
+                        bone,
+                        left: STUCK_SECS,
+                        landed: Some(*transform),
+                        played: false,
                     });
                 }
-            } else {
-                commands.entity(entity).despawn();
             }
             continue;
         }
@@ -844,6 +916,88 @@ pub(super) fn move_missiles(
         if let Some(dir) = to_target.try_normalize() {
             transform.rotation = missile_facing(dir);
         }
+    }
+}
+
+/// Hangs each missile that just stuck on its target's anchor in the world pose it landed in
+/// (`inverse(attachment)·base`, `0x61e8c7`), plays its Impact, and each frame frees it on its
+/// expiry or sets its alpha (`0x614a90`).
+pub(super) fn tend_stuck_missiles(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut rng: ResMut<benilla_assets::AnimRng>,
+    mut stuck: Query<(
+        Entity,
+        &mut StuckMissile,
+        Option<&ModelFade>,
+        Option<&benilla_assets::ModelAnimations>,
+    )>,
+    // A torn-down target is no unit any more, only a model fading out (`0x464920`).
+    mut poses: Query<&mut benilla_world::rig_anim::RigPose, Without<DespawnFade>>,
+    anim_data: Option<Res<AnimData>>,
+    globals: Query<&GlobalTransform>,
+) {
+    for (entity, mut stick, fade, anims) in &mut stuck {
+        if let Some(landed) = stick.landed.take() {
+            let seat = poses.get_mut(stick.target).ok().and_then(|mut pose| {
+                let root = globals.get(pose.joints_root).ok()?.affine();
+                let bone = root * *pose.model.get(stick.bone as usize)?;
+                let anchor = pose.anchor_for(&mut commands, stick.target, stick.bone)?;
+                Some((anchor, bone.inverse() * landed.compute_affine()))
+            });
+            let Some((anchor, local)) = seat else {
+                commands.entity(entity).despawn(); // the target left, or lost its model
+                continue;
+            };
+            commands.entity(entity).insert((
+                GlobalTransform::from(local).compute_transform(),
+                ParentModel(stick.target),
+                ModelFade(stuck_alpha(stick.left)),
+            ));
+            commands.entity(anchor).add_child(entity);
+        } else {
+            stick.left -= time.delta_secs();
+            if stick.left <= 0.0 {
+                commands.entity(entity).despawn();
+                continue;
+            }
+            let alpha = stuck_alpha(stick.left);
+            if fade.is_some_and(|f| f.0 != alpha) {
+                commands.entity(entity).insert(ModelFade(alpha));
+            }
+        }
+        let Some(anims) = anims.filter(|_| !stick.played) else {
+            continue; // started, still loading, or no rig to play on
+        };
+        stick.played = true;
+        // The model's own substitute for an id it lacks (`0x711c09`); with none to play, what it
+        // was playing goes on (`0x712484`).
+        let id = anim_data
+            .as_deref()
+            .map_or(IMPACT_ANIM, |data| anims.resolve(IMPACT_ANIM, &data.0).id);
+        // Variation −1: a shipped arrow has two of equal weight.
+        if let Some(clip) = anims.pick_variation(id, rng.draw()) {
+            let mut player = AnimationPlayer::default();
+            let play = player.play(clip.node);
+            if clip.looping {
+                play.repeat();
+            }
+            commands.entity(entity).insert(player);
+        }
+    }
+}
+
+/// Frees every missile stuck in `unit` (`0x6140f0`), as the reference does when it dies
+/// (`0x60591b`), when it is released (`0x5fbc7d`) and when any object is destroyed (`0x613bdb`).
+pub(crate) fn free_stuck_missiles(world: &mut World, unit: Entity) {
+    let stuck: Vec<Entity> = world
+        .query::<(Entity, &StuckMissile)>()
+        .iter(world)
+        .filter(|(_, stick)| stick.target == unit)
+        .map(|(entity, _)| entity)
+        .collect();
+    for entity in stuck {
+        world.despawn(entity);
     }
 }
 
@@ -922,6 +1076,7 @@ mod tests {
             weapon_visual: None,
             missile_sound: None,
             awaits_release,
+            sticks: false,
         }
     }
 
@@ -1198,14 +1353,10 @@ mod tests {
         app
     }
 
-    /// The arrival closes the flight model (`0x61cd8e` → `0x7103a0`), whose destructor deletes its
-    /// emitters outright (`0x70e3b1`): the cloud goes with the missile, never ageing out behind it.
-    #[test]
-    fn an_arriving_missile_takes_its_particles_with_it() {
-        use benilla_world::particles::ParticleEmitter;
+    const MODEL: &str = "Spells\\Fireball_Missile_Low.mdx";
 
-        const MODEL: &str = "Spells\\Fireball_Missile_Low.mdx";
-        let mut app = flying_app();
+    /// [`MODEL`] loaded, of `parts` and one emitter, and the system that hangs it on a missile.
+    fn load_model(app: &mut App, parts: Vec<super::super::display::EntityPart>) {
         app.init_asset::<benilla_assets::M2Model>()
             .init_asset::<benilla_assets::materials::WowModelMaterial>()
             .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
@@ -1222,7 +1373,7 @@ mod tests {
         app.world_mut().resource_mut::<SpellFx>().models.insert(
             MODEL.into(),
             DisplayModel {
-                parts: Some(Vec::new()),
+                parts: Some(parts),
                 emitters: vec![benilla_assets::ModelEmitter {
                     def: benilla_world::testing::plain_particle_def(),
                     texture: Some(Handle::default()),
@@ -1237,6 +1388,23 @@ mod tests {
                 ..super::super::display::empty_shell()
             },
         );
+    }
+
+    /// The live emitters, each by its anchor and what it does when that goes.
+    fn emitters(app: &mut App) -> Vec<(Option<Entity>, OwnerLoss)> {
+        app.world_mut()
+            .query::<&benilla_world::particles::ParticleEmitter>()
+            .iter(app.world())
+            .map(|e| (e.anchor(), e.on_owner_loss()))
+            .collect()
+    }
+
+    /// The arrival closes the flight model (`0x61cd8e` → `0x7103a0`), whose destructor deletes its
+    /// emitters outright (`0x70e3b1`): the cloud goes with the missile, never ageing out behind it.
+    #[test]
+    fn an_arriving_missile_takes_its_particles_with_it() {
+        let mut app = flying_app();
+        load_model(&mut app, Vec::new());
         let caster = caster(&mut app, Vec3::ZERO);
         app.world_mut().write_message(MissileSpawn {
             path: Some(MODEL.into()),
@@ -1245,17 +1413,11 @@ mod tests {
         step(&mut app, 0.0);
         step(&mut app, 0.5);
         assert_eq!(missiles(&mut app).len(), 1, "in flight");
-        let emitters = |app: &mut App| -> Vec<OwnerLoss> {
-            app.world_mut()
-                .query::<&ParticleEmitter>()
-                .iter(app.world())
-                .map(|e| e.on_owner_loss())
-                .collect()
-        };
         assert_eq!(emitters(&mut app).len(), 1, "the model's one emitter");
         step(&mut app, 0.6);
         assert!(missiles(&mut app).is_empty(), "landed");
-        assert_eq!(emitters(&mut app), [OwnerLoss::Free], "freed, not drained");
+        let left: Vec<_> = emitters(&mut app).iter().map(|e| e.1).collect();
+        assert_eq!(left, [OwnerLoss::Free], "freed, not drained");
     }
 
     fn drain<M: Message>(app: &mut App) -> Vec<M> {
@@ -1459,5 +1621,443 @@ mod tests {
                 }
             )]
         );
+    }
+
+    /// [`flying_app`] with the stick, and a hit about to land on `target`.
+    fn sticking_app(
+        target: impl FnOnce(&mut App) -> Entity,
+        miss: Option<u8>,
+        sticks: bool,
+    ) -> (App, Entity) {
+        landing_app(target, |spawn| {
+            spawn.targets[0].miss = miss;
+            spawn.sticks = sticks;
+        })
+    }
+
+    /// [`sticking_app`] with the launch as `edit` leaves it.
+    fn landing_app(
+        target: impl FnOnce(&mut App) -> Entity,
+        edit: impl FnOnce(&mut MissileSpawn),
+    ) -> (App, Entity) {
+        let mut app = flying_app();
+        app.init_resource::<benilla_assets::AnimRng>();
+        app.add_systems(Update, tend_stuck_missiles.after(move_missiles));
+        let caster = caster(&mut app, Vec3::ZERO);
+        let target = target(&mut app);
+        let mut spawn = go(caster, target, false);
+        edit(&mut spawn);
+        app.world_mut().write_message(spawn);
+        step(&mut app, 0.016);
+        assert_eq!(missiles(&mut app).len(), 1, "in flight");
+        (app, target)
+    }
+
+    /// Where [`chested`] stands: turned and at twice its size, so a pose kept in the world is a
+    /// different one under its attachment.
+    fn standing() -> Transform {
+        Transform::from_xyz(24.0, 0.0, 0.0)
+            .with_rotation(Quat::from_rotation_y(1.0))
+            .with_scale(Vec3::splat(2.0))
+    }
+
+    /// A target whose chest, attachment 15, is on bone 0 of its pose.
+    fn chested(app: &mut App) -> Entity {
+        let target = app
+            .world_mut()
+            .spawn((
+                GlobalTransform::from(standing()),
+                BoneAttach {
+                    points: HashMap::from([(0xf, (0u16, Vec3::new(0.0, 0.1, 0.0)))]),
+                    markers: HashMap::new(),
+                },
+            ))
+            .id();
+        let pose = benilla_world::testing::test_rig_pose(target, &[Vec3::new(0.0, 0.7, 0.0)]);
+        app.world_mut().entity_mut(target).insert(pose);
+        target
+    }
+
+    /// A hit from a bow, crossbow or thrown weapon rides the target's attachment in the pose it
+    /// landed in, and is freed 5,000 ms later (`0x61dd16`, `0x61e7c0`).
+    #[test]
+    fn a_ranged_hit_sticks_in_the_target_for_five_seconds() {
+        let (mut app, target) = sticking_app(chested, None, true);
+        step(&mut app, 0.5);
+        let flight = app
+            .world_mut()
+            .query_filtered::<&Transform, With<Missile>>()
+            .single(app.world())
+            .unwrap()
+            .rotation;
+        step(&mut app, 0.8); // landed
+        assert_eq!(drain::<CastEvent>(&mut app).len(), 1, "one impact");
+        let (stuck, local, anchor) = app
+            .world_mut()
+            .query_filtered::<(Entity, &Transform, &ChildOf), With<Missile>>()
+            .single(app.world())
+            .map(|(e, t, c)| (e, *t, c.parent()))
+            .expect("the missile hangs on the target");
+        let world = app.world();
+        let rides = world.get::<benilla_world::rig_anim::RigAnchor>(anchor);
+        assert_eq!(rides.map(|a| (a.rig, a.bone)), Some((target, 0)));
+        let fade = world.get::<benilla_world::model_fade::ParentModel>(stuck);
+        assert_eq!(fade.map(|p| p.0), Some(target), "chained to its model");
+        let at = standing() * *world.get::<Transform>(anchor).unwrap() * local;
+        let chest = standing().transform_point(Vec3::new(0.0, 0.8, 0.0));
+        assert!(at.translation.distance(chest) < 1e-4, "{at:?}");
+        assert!(at.rotation.angle_between(flight) < 1e-2, "{at:?}");
+        assert!(at.scale.distance(Vec3::ONE) < 1e-4, "its own size: {at:?}");
+        step(&mut app, 4.9);
+        assert_eq!(missiles(&mut app).len(), 1, "still stuck");
+        assert!(drain::<CastEvent>(&mut app).is_empty(), "it lands once");
+        step(&mut app, 0.1);
+        assert!(missiles(&mut app).is_empty(), "freed on its expiry");
+    }
+
+    /// Everything else is freed as it lands (`0x61dd34`): another spell's missile, a gun's or a
+    /// wand's, one that missed, and one whose target has no attachment to hold it (`0x61dcf5`).
+    #[test]
+    fn a_missile_that_does_not_stick_is_freed_as_it_lands() {
+        let bare = |app: &mut App| {
+            app.world_mut()
+                .spawn(GlobalTransform::from_xyz(24.0, 0.0, 0.0))
+                .id()
+        };
+        for (mut app, _) in [
+            sticking_app(chested, None, false),
+            sticking_app(chested, Some(1), true),
+            sticking_app(bare, None, true),
+        ] {
+            step(&mut app, 1.3);
+            assert!(missiles(&mut app).is_empty());
+        }
+    }
+
+    /// A mesh part with a depth-writing steady material and the blend twin it fades through.
+    fn fading_part() -> super::super::display::EntityPart {
+        super::super::display::EntityPart {
+            mesh: Handle::default(),
+            geometry: std::sync::Arc::new(benilla_formats::RenderSubmesh::default()),
+            aabb: None,
+            skinned_mesh: None,
+            welded_billboard: false,
+            material: material(1),
+            material_interior: None,
+            material_interior_bake: None,
+            material_interior_bake_blend: None,
+            fade_blend: Some(material(2)),
+            zfill: None,
+            blend: benilla_formats::ModelBlend::Opaque,
+            additive: false,
+            two_sided: false,
+            geoset_id: 0,
+            char_slot: None,
+            billboard: None,
+            alpha_anim: None,
+            rgb_anim: None,
+            rgb_seq: None,
+            uv_anim: None,
+            uv_seq: None,
+            uv_rot_seq: None,
+            uv_scale_seq: None,
+            ground_quad: None,
+        }
+    }
+
+    fn material(id: u128) -> Handle<benilla_assets::materials::WowModelMaterial> {
+        Handle::Uuid(
+            bevy::asset::uuid::Uuid::from_u128(id),
+            std::marker::PhantomData,
+        )
+    }
+
+    /// A missile of [`MODEL`] that landed in a [`chested`] target this frame, the engine's fades
+    /// running.
+    fn stuck_with_its_model() -> (App, Entity) {
+        let (mut app, target) = landing_app(
+            |app| {
+                load_model(app, vec![fading_part()]);
+                app.init_resource::<benilla_world::view::Viewer>()
+                    .init_resource::<benilla_world::model_render::FarSideTwins>()
+                    .add_plugins(benilla_world::model_fade::plugin);
+                chested(app)
+            },
+            |spawn| {
+                spawn.path = Some(MODEL.into());
+                spawn.sticks = true;
+            },
+        );
+        step(&mut app, 1.3);
+        assert_eq!(missiles(&mut app).len(), 1, "stuck");
+        (app, target)
+    }
+
+    /// The unit's update sets a stuck missile's alpha each frame (`0x614c58`-`0x614cb4`), `u³` of
+    /// the 2 s left: opaque for 3 s, 0.125 at the fourth, nothing at the fifth. The mesh, the
+    /// particles and the ribbons all draw at it, times the unit's own (`0x714000`).
+    #[test]
+    fn a_stuck_missile_fades_over_its_last_two_seconds() {
+        use benilla_world::model_fade::{ModelAlpha, ModelAlphas};
+        // The mesh's drawn alpha and material, and the composed alpha its emitters read.
+        let drawn = |app: &mut App| {
+            let missile = app
+                .world_mut()
+                .query_filtered::<Entity, With<Missile>>()
+                .single(app.world())
+                .unwrap();
+            let (tag, mat) = app
+                .world_mut()
+                .query_filtered::<(
+                    &bevy::mesh::MeshTag,
+                    &MeshMaterial3d<benilla_assets::materials::WowModelMaterial>,
+                ), With<Mesh3d>>()
+                .single(app.world())
+                .map(|(tag, mat)| (tag.0, mat.0.clone()))
+                .expect("the model's one part");
+            let mut alphas = bevy::ecs::system::SystemState::<ModelAlphas>::new(app.world_mut());
+            (tag, mat, alphas.get(app.world()).get(missile))
+        };
+        let tag = |alpha| benilla_world::mesh_tag::spawn_tag(0, alpha);
+        let (mut app, target) = stuck_with_its_model();
+        assert_eq!(drawn(&mut app), (tag(1.0), material(1), 1.0), "as it lands");
+        step(&mut app, 3.0);
+        assert_eq!(drawn(&mut app), (tag(1.0), material(1), 1.0), "at 3 s");
+        step(&mut app, 1.0);
+        assert_eq!(drawn(&mut app), (tag(0.125), material(2), 0.125), "at 4 s");
+        app.world_mut().entity_mut(target).insert(ModelAlpha(0.5));
+        step(&mut app, 0.0);
+        let halved = (tag(0.0625), material(2), 0.0625);
+        assert_eq!(drawn(&mut app), halved, "in a half-faded unit");
+        app.world_mut().entity_mut(target).remove::<ModelAlpha>();
+        step(&mut app, 0.99);
+        let (bits, mat, alpha) = drawn(&mut app);
+        assert_eq!((bits, mat), (tag(0.0), material(2)), "just under 5 s");
+        assert!((0.0..1e-6).contains(&alpha), "{alpha}");
+        step(&mut app, 0.02);
+        assert!(missiles(&mut app).is_empty(), "freed on its expiry");
+    }
+
+    /// A stuck missile keeps its model whole while it stays, emitters included; its teardown
+    /// deletes them outright (`0x61ccd0` → `0x61cd70`), as a landing's does.
+    #[test]
+    fn a_stuck_missile_keeps_its_emitters_until_it_goes() {
+        let (mut app, _) = stuck_with_its_model();
+        step(&mut app, 4.0);
+        let missile = app
+            .world_mut()
+            .query_filtered::<Entity, With<Missile>>()
+            .single(app.world())
+            .expect("still stuck");
+        assert_eq!(emitters(&mut app), [(Some(missile), OwnerLoss::Free)]);
+        step(&mut app, 1.0);
+        assert!(app.world().get_entity(missile).is_err(), "their owner went");
+        assert_eq!(emitters(&mut app), [(Some(missile), OwnerLoss::Free)]);
+    }
+
+    const MOB: u64 = 0xF130_0000_0000_0042;
+
+    /// The built client, unrun, with a live mob to stick in and a caster.
+    fn client() -> (App, Entity, Entity) {
+        let mut app = crate::game_plugins::schedule_tests::headless_client_unrun();
+        crate::lanes::tap_tests::tap(&mut app);
+        let caster = caster(&mut app, Vec3::ZERO);
+        let mob = chested(&mut app);
+        app.world_mut().entity_mut(mob).insert((
+            crate::net::Guid(MOB),
+            Transform::default(),
+            crate::net::NetEntity {
+                kind: benilla_protocol::EntityKind::Unit,
+                display_id: None,
+                scale: 1.0,
+            },
+        ));
+        app.world_mut()
+            .resource_mut::<crate::net::GuidIndex>()
+            .0
+            .insert(MOB, mob);
+        (app, caster, mob)
+    }
+
+    /// `dt` of the missile systems alone on the [`client`].
+    fn fly(app: &mut App, dt: f32) {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = app.world_mut();
+        world
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(dt));
+        world.run_system_once(spawn_missiles).unwrap();
+        world.resource_mut::<Messages<MissileSpawn>>().clear();
+        world.run_system_once(move_missiles).unwrap();
+        world.run_system_once(tend_stuck_missiles).unwrap();
+    }
+
+    /// Launches an arrow at `mob` and gives it `dt` to fly.
+    fn shoot(app: &mut App, caster: Entity, mob: Entity, dt: f32) {
+        app.world_mut().write_message(MissileSpawn {
+            sticks: true,
+            ..go(caster, mob, false)
+        });
+        fly(app, 0.0);
+        fly(app, dt);
+    }
+
+    /// The missiles stuck, and those in flight.
+    fn stuck_and_flying(app: &mut App) -> (usize, usize) {
+        let world = app.world_mut();
+        let stuck = world.query::<&StuckMissile>().iter(world).count();
+        (stuck, world.query::<&Missile>().iter(world).count() - stuck)
+    }
+
+    /// The unit's `OnDied` frees what is stuck in it (`0x60591b` → `0x6140f0`), inside the packet.
+    /// What is still in flight sticks in the corpse, for no arm of the hit asks its health.
+    #[test]
+    fn a_death_frees_the_stuck_and_not_what_lands_after() {
+        use benilla_protocol::messages::ObjectType;
+        let (mut app, caster, mob) = client();
+        shoot(&mut app, caster, mob, 1.3);
+        shoot(&mut app, caster, mob, 0.5);
+        assert_eq!(stuck_and_flying(&mut app), (1, 1));
+        let world = app.world_mut();
+        world.write_message(crate::net::FieldChanged {
+            at: crate::lanes::stamp(),
+            entity: mob,
+            guid: MOB,
+            kind: ObjectType::Unit,
+            index: benilla_protocol::field::FIELD_UNIT_HEALTH,
+            old: 100,
+            new: 0,
+        });
+        crate::net::handlers::dispatch(
+            world,
+            vec![benilla_protocol::SessionEvent::ObjectUpdateEnd],
+        );
+        assert_eq!(stuck_and_flying(&mut app), (0, 1), "the stuck one is freed");
+        fly(&mut app, 0.8);
+        assert_eq!(stuck_and_flying(&mut app), (1, 0), "the other sticks");
+    }
+
+    /// A unit's release frees them ahead of the model's fade-out (`CGUnit_C::Release`,
+    /// `0x5fbc7d`), and its body, no unit any more, holds none that lands later.
+    #[test]
+    fn a_torn_down_target_frees_the_stuck_at_once() {
+        let (mut app, caster, mob) = client();
+        shoot(&mut app, caster, mob, 1.3);
+        shoot(&mut app, caster, mob, 0.5);
+        assert_eq!(stuck_and_flying(&mut app), (1, 1));
+        crate::net::handlers::dispatch(
+            app.world_mut(),
+            crate::net::wire([benilla_protocol::SessionEvent::ObjectsRemoved(vec![MOB])]),
+        );
+        assert!(
+            app.world().get::<DespawnFade>(mob).is_some(),
+            "the body is still there, fading"
+        );
+        assert_eq!(stuck_and_flying(&mut app), (0, 1), "the stuck one is freed");
+        fly(&mut app, 0.8);
+        assert_eq!(
+            stuck_and_flying(&mut app),
+            (0, 0),
+            "nor does the other stay"
+        );
+    }
+
+    /// A stuck missile goes with the unit it is in.
+    #[test]
+    fn a_stuck_missile_goes_with_its_target() {
+        let (mut app, target) = sticking_app(chested, None, true);
+        step(&mut app, 1.3);
+        assert_eq!(missiles(&mut app).len(), 1, "stuck");
+        // The anchor hangs under the pose's `joints_root`, here the unit.
+        app.world_mut().despawn(target);
+        step(&mut app, 0.016);
+        assert!(missiles(&mut app).is_empty());
+    }
+
+    /// The stick swaps InFlight for one play of 191 Impact (`0x61e830`), held on its last frame.
+    #[test]
+    fn a_stuck_missile_plays_impact_once() {
+        let mut anims = crate::go_anim::owned_anims(&[0]);
+        let clip = anims.clips[0].clone();
+        anims.clips = [(INFLIGHT_ANIM, 1, true), (IMPACT_ANIM, 2, false)]
+            .map(|(anim_id, node, looping)| benilla_assets::AnimClip {
+                anim_id,
+                node: AnimationNodeIndex::new(node),
+                looping,
+                ..clip.clone()
+            })
+            .into();
+        anims.animation_lookup = vec![0xffff; 192];
+        anims.animation_lookup[INFLIGHT_ANIM as usize] = 0;
+        anims.animation_lookup[IMPACT_ANIM as usize] = 1;
+        let mut player = AnimationPlayer::default();
+        player.play(AnimationNodeIndex::new(1)).repeat();
+
+        let (mut app, _) = sticking_app(chested, None, true);
+        let missile = app
+            .world_mut()
+            .query_filtered::<Entity, With<Missile>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().entity_mut(missile).insert((player, anims));
+        step(&mut app, 1.3);
+        let playing = |app: &App| -> Vec<_> {
+            let player = app.world().get::<AnimationPlayer>(missile).unwrap();
+            player
+                .playing_animations()
+                .map(|(n, a)| (n.index(), a.repeat_mode()))
+                .collect()
+        };
+        let once = bevy::animation::RepeatAnimation::Never;
+        assert_eq!(playing(&app), [(2, once)]);
+        app.world_mut()
+            .get_mut::<AnimationPlayer>(missile)
+            .unwrap()
+            .stop_all();
+        step(&mut app, 0.5);
+        assert!(playing(&app).is_empty(), "armed at the hit alone");
+    }
+
+    /// A model without 191 plays the id its own lookup gives instead (`0x711c09`); with no
+    /// sequence of that one either, what it was playing goes on (`0x712484`).
+    #[test]
+    fn a_model_without_impact_plays_its_substitute_or_goes_on() {
+        // What Impact resolves to on this model, and the node playing once it stuck.
+        for (substitute, playing) in [(0, 2), (999, 1)] {
+            let mut anims = crate::go_anim::owned_anims(&[0]);
+            let clip = anims.clips[0].clone();
+            anims.clips = [(INFLIGHT_ANIM, 1, true), (0, 2, false)]
+                .map(|(anim_id, node, looping)| benilla_assets::AnimClip {
+                    anim_id,
+                    node: AnimationNodeIndex::new(node),
+                    looping,
+                    ..clip.clone()
+                })
+                .into();
+            anims.playable_animation_lookup = vec![
+                benilla_formats::PlayableAnim {
+                    resolved_id: substitute,
+                    dir_flags: 0,
+                };
+                192
+            ];
+            let mut player = AnimationPlayer::default();
+            player.play(AnimationNodeIndex::new(1)).repeat();
+            let (mut app, _) = sticking_app(chested, None, true);
+            app.insert_resource(AnimData(benilla_formats::AnimDataCatalog::from_rows([])));
+            let missile = app
+                .world_mut()
+                .query_filtered::<Entity, With<Missile>>()
+                .single(app.world())
+                .unwrap();
+            app.world_mut().entity_mut(missile).insert((player, anims));
+            step(&mut app, 1.3);
+            let player = app.world().get::<AnimationPlayer>(missile).unwrap();
+            let nodes: Vec<_> = player
+                .playing_animations()
+                .map(|(n, _)| n.index())
+                .collect();
+            assert_eq!(nodes, [playing], "substitute {substitute}");
+        }
     }
 }

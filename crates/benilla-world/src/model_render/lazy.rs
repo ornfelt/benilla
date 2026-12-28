@@ -175,7 +175,7 @@ pub fn pending_len() -> usize {
 
 /// Top of `PostUpdate`, before `AssetEventSystems` and `VisibilityPropagate`: realizes the
 /// material of every bound entity visible last frame and purges every handle reported unused.
-pub(super) fn realize_bound(
+pub(crate) fn realize_bound(
     bound: Query<(&MeshMaterial3d<WowModelMaterial>, Option<&ViewVisibility>)>,
     mut materials: ResMut<Assets<WowModelMaterial>>,
     mut unused: MessageReader<AssetEvent<WowModelMaterial>>,

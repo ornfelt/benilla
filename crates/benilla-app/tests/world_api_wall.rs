@@ -131,6 +131,7 @@ const PUBLISHED: &[(&str, &str)] = &[
     ("mat_anim_table::MatAnimTable", "record"),
     ("mat_anim_table::affine_row", "record"),
     ("mesh_tag::HIGHLIGHT_BIT", "record"),
+    ("model_fade::ModelAlphaPart", "record"),
     ("model_fade::ModelFade", "record"),
     ("model_fade::ParentModel", "record"),
     ("model_fade::RenderFade", "record"),

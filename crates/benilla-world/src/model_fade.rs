@@ -198,6 +198,54 @@ impl ModelAlphas<'_, '_> {
     }
 }
 
+/// On a mesh part of the model instance it names, whose chain ([`ModelAlphas`]) carries its alpha:
+/// the reference draws an instance's batches at the same `+0x19c` its emitters take (`0x714000`).
+/// For an instance chained to a host, whose parts no unit walk owns; one on a unit's own body
+/// takes the unit's ramps instead.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct ModelAlphaPart(pub Entity);
+
+/// Draw every [`ModelAlphaPart`] at its instance's composed alpha × its batch's animated factor
+/// (`0x707b0b`, `0x707b33`), on the blend twin while the instance is translucent. After
+/// [`publish_model_alpha`], so it sees this frame's host alpha, and over what a walk of the host
+/// wrote in `Update`, which knows no alpha of the instance's own.
+#[allow(clippy::type_complexity)] // one query, the facets of a part's draw
+pub(crate) fn apply_model_alpha_parts(
+    alphas: ModelAlphas,
+    instances: Query<()>,
+    far_twins: Res<crate::model_render::FarSideTwins>,
+    mut parts: Query<(
+        &ModelAlphaPart,
+        &mut MeshTag,
+        &mut MeshMaterial3d<WowModelMaterial>,
+        Option<&crate::doodad_anim::MatAnim>,
+        Option<&FadeMaterials>,
+        Option<&crate::interior::InteriorLit>,
+        Has<crate::model_render::FarSideOfWater>,
+    )>,
+) {
+    for (of, mut tag, mut mat, anim, fm, lit, far_side) in &mut parts {
+        if !instances.contains(of.0) {
+            continue; // a card outlives its freed instance by a frame, at the alpha it had
+        }
+        let alpha = alphas.get(of.0);
+        let bits = crate::mesh_tag::with_alpha(tag.0, alpha * anim.map_or(1.0, |a| a.current));
+        if tag.0 != bits {
+            tag.0 = bits;
+        }
+        if let Some(fm) = fm {
+            let want = crate::model_render::far_resolved(
+                fm.material_for(lit, alpha < 1.0),
+                far_side,
+                &far_twins,
+            );
+            if mat.0 != *want {
+                mat.0 = want.clone();
+            }
+        }
+    }
+}
+
 /// One streamed model's render alpha: the product of the appear ramp (0 while pending, hiding its
 /// effects too), the teardown, the self zoom feather and the declared fade, as the reference
 /// multiplies the transition alpha into `+0x180`; its aura recompute drives the appear fade's own
@@ -884,7 +932,16 @@ pub fn plugin(app: &mut App) {
     // After every `Update` fade writer and the self feather, before the effect sims that read it.
     .add_systems(
         PostUpdate,
-        publish_model_alpha.before(crate::billboard::BillboardPlace),
+        (
+            publish_model_alpha,
+            // Ahead of the sweep that realizes a bound blend twin, or the swap would blink, and of
+            // the depth-prime twins, which mirror the tag.
+            apply_model_alpha_parts
+                .before(crate::model_render::lazy::realize_bound)
+                .before(crate::zfill::sync_zfill_twins),
+        )
+            .chain()
+            .before(crate::billboard::BillboardPlace),
     );
 }
 

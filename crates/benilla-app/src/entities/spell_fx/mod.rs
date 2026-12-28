@@ -25,6 +25,7 @@ use crate::creature_anim::spell_visual::FxSlot;
 use crate::creature_anim::{scan_events, AnimSoundEvent, FxClass, FxStage, SpellKitFx};
 use benilla_assets::m2_url;
 use benilla_assets::materials::WowModelMaterial;
+use benilla_world::model_fade::{FadeSet, ModelAlphaPart, PartFade};
 use benilla_world::model_render::{ModelKind, ModelPart};
 use benilla_world::particles;
 use benilla_world::vis_chain::VisChainOnly;
@@ -114,22 +115,23 @@ pub(crate) struct FxMaterials<'a> {
     pub(crate) table: &'a mut benilla_world::mat_anim_table::MatAnimTable,
 }
 
-/// One part's material for a new instance: the shared handle, or a per-instance clone when its RGB
-/// or texture transform animates. The UV lane reads `host`'s player.
+/// `shared`, one of a part's materials, for a new instance: the handle itself, or a per-instance
+/// clone when the part's RGB or texture transform animates. The UV lane reads `host`'s player.
 fn fx_part_material(
     part: &EntityPart,
+    shared: &Handle<WowModelMaterial>,
     now: f32,
     host: Entity,
     mats: &mut FxMaterials,
 ) -> Handle<WowModelMaterial> {
     let loops = part.uv_loops();
     if part.rgb_anim.is_none() && !loops.any() {
-        return part.material.clone();
+        return shared.clone();
     }
     // The shared material may still be parked (`model_render::lazy`).
-    benilla_world::model_render::lazy::realize(mats.store, part.material.id());
-    let Some(mut mat) = mats.store.get(part.material.id()).cloned() else {
-        return part.material.clone(); // not built yet, though the parts were checked ready
+    benilla_world::model_render::lazy::realize(mats.store, shared.id());
+    let Some(mut mat) = mats.store.get(shared.id()).cloned() else {
+        return shared.clone(); // not built yet, though the parts were checked ready
     };
     if let Some(anim) = &part.rgb_anim {
         let t0 = anim.sample(0.0);
@@ -191,6 +193,9 @@ pub(crate) struct EffectHost {
     /// What the emitters do when the instance goes: [`particles::OwnerLoss::Free`] where the
     /// reference closes the model, `Drain` where it ends the effect and lets the cloud finish.
     pub on_owner_loss: particles::OwnerLoss,
+    /// Its mesh parts draw at the instance's composed alpha
+    /// ([`benilla_world::model_fade::ModelAlphaPart`]), as its particles and ribbons always do.
+    pub mesh_fades: bool,
 }
 
 impl EffectHost {
@@ -199,6 +204,7 @@ impl EffectHost {
         Self {
             parent: Some(parent),
             on_owner_loss: particles::OwnerLoss::Free,
+            mesh_fades: false,
         }
     }
 }
@@ -236,10 +242,37 @@ pub(crate) fn attach_effect_visuals(
             if is_ground_decal(p) {
                 p.material.clone()
             } else {
-                fx_part_material(p, now, root, mats)
+                fx_part_material(p, &p.material, now, root, mats)
             }
         })
         .collect();
+    // The blend twins of an instance whose meshes fade; a batch that blends anyway is its own.
+    let fade_blends: Vec<Option<Handle<WowModelMaterial>>> = parts
+        .iter()
+        .zip(&part_materials)
+        .map(|(p, steady)| match &p.fade_blend {
+            Some(blend) if host.mesh_fades && *blend == p.material => Some(steady.clone()),
+            Some(blend) if host.mesh_fades => Some(fx_part_material(p, blend, now, root, mats)),
+            _ => None,
+        })
+        .collect();
+    let dress_fade = |part: &mut EntityCommands, i: usize| {
+        if !host.mesh_fades {
+            return;
+        }
+        let set = FadeSet {
+            steady: &part_materials[i],
+            blend: fade_blends[i].as_ref(),
+            bake_blend: None,
+            zfill: parts[i].zfill.as_ref(),
+        };
+        PartFade::Steady.dress(part, &set);
+        // A skinned or alpha-animated part carries its tag already.
+        part.insert(ModelAlphaPart(root))
+            .insert_if_new(bevy::mesh::MeshTag(benilla_world::mesh_tag::spawn_tag(
+                0, 1.0,
+            )));
+    };
     let (joints, armed) = arm_effect_rig(commands, root, dm, preferred_anim, stage);
     let rig_slot = match (&dm.inverse_bindposes, joints.is_empty()) {
         (Some(ibp), false) => {
@@ -262,7 +295,7 @@ pub(crate) fn attach_effect_visuals(
     // A `CEffect`'s riders follow its player's live sequence; other lanes keep the opening one.
     let seq_host = (armed && stage.is_some()).then_some(root);
     commands.entity(root).with_children(|children| {
-        for (part, material) in parts.iter().zip(&part_materials) {
+        for (i, (part, material)) in parts.iter().zip(&part_materials).enumerate() {
             if part.billboard.is_some() {
                 continue; // spawned as a following card below
             }
@@ -309,9 +342,10 @@ pub(crate) fn attach_effect_visuals(
                     mat_anim,
                 ));
             }
+            dress_fade(&mut child, i);
         }
     });
-    for (part, material) in parts.iter().zip(&part_materials) {
+    for (i, (part, material)) in parts.iter().zip(&part_materials).enumerate() {
         let Some(info) = &part.billboard else {
             continue;
         };
@@ -345,6 +379,7 @@ pub(crate) fn attach_effect_visuals(
                 mat_anim,
             ));
         }
+        dress_fade(&mut spawned, i);
     }
     // Ground quads as projected decals on their joints: texture, blend, fog policy (`0x70baf0`) and
     // RGB loop ride the record. No UV scroll: no effect model with a texture transform has a ground

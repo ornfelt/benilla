@@ -919,8 +919,11 @@ pub(crate) mod schedule_tests {
     }
 
     /// `PostUpdate`'s undeclared-order pairs on the declared graph; `GlobalTransform` and the
-    /// particle `EffectQuads` are most of it.
-    const POST_UPDATE_CEILING: usize = 370;
+    /// particle `EffectQuads` are most of it. `WOW_AMBIGUITY_DUMP=1` prints every pair. Accepted
+    /// with a reason: the chained models' alpha (`model_fade::apply_model_alpha_parts`) over
+    /// `MeshTag` against `target::highlight::apply_highlight`, whose one bit it carries through, and
+    /// `doodad_anim::gate_doodad_anim`, which writes only a placed doodad's parts.
+    const POST_UPDATE_CEILING: usize = 372;
     const POST_UPDATE_SLACK: usize = 20;
     /// The actionable pairs in `Update`: conflicting access, no declared order, and nothing
     /// [`Classes`] explains, so the executor orders them however the graph falls. The count may
@@ -972,12 +975,17 @@ pub(crate) mod schedule_tests {
     ///   too, meets the same way, none a host;
     /// - the minimap's draw (`minimap::emit_minimap`), which reads `QuestGiver`'s dialog statuses,
     ///   against `ui_panes::feed_character_panes`, which lends the call host, whose quest verbs
-    ///   write that window's cell and panel latches and never a status.
+    ///   write that window's cell and panel latches and never a status;
+    /// - the stuck missiles' seat (`entities::missile::tend_stuck_missiles`) against the nine
+    ///   systems that read a `RigPose` for a point on it: `RigPose::anchor_for` adds to the pose's
+    ///   anchor list and moves no bone. The pose's own compose walks that list in `PostUpdate`;
+    ///   `entities::mount::reseat_rig`, which re-parents it, runs later in the seat's own chain, so
+    ///   it carries an anchor made the same frame.
     ///
     /// Raising the ceiling is a claim that a new undeclared order is acceptable: make it with the
     /// reason read off the dump, or declare the order (`.after`, a set, a `chain`). A resource
     /// that commutes by construction belongs in [`Classes`].
-    const UPDATE_ACTIONABLE_CEILING: usize = 1_467;
+    const UPDATE_ACTIONABLE_CEILING: usize = 1_473;
     const UPDATE_ACTIONABLE_SLACK: usize = 40;
     /// Quake 3 movement's own pairs, on top of the ceiling: `q3move::toggle`, which reads only the
     /// keys and flips an atomic, against the exclusive drains (`lanes::fire_in_order`,
@@ -1004,6 +1012,36 @@ pub(crate) mod schedule_tests {
             "only {n} ambiguous pairs in {what} and the ceiling still says {ceiling}. Lower the \
              ceiling to {n} so it keeps ratcheting."
         );
+    }
+
+    /// `pairs` of `census` by name, each with what it is on.
+    fn dump_pairs<'a>(
+        census: &Census,
+        pairs: impl Iterator<Item = (SystemKey, SystemKey, &'a Vec<ComponentId>)>,
+    ) {
+        let mut rows: Vec<String> = pairs
+            .map(|(a, b, what)| {
+                // Canonical order within the pair, so two dumps diff by text.
+                let (x, y) = if census.name(a) <= census.name(b) {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                format!(
+                    "  {}  <->  {}\n      on {}",
+                    census.name(x),
+                    census.name(y),
+                    what.iter()
+                        .map(|id| census.component(*id))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect();
+        rows.sort();
+        for r in rows {
+            eprintln!("{r}");
+        }
     }
 
     /// The ratchet. Ids, not names, so it runs in the player build too; prints the class
@@ -1039,30 +1077,12 @@ pub(crate) mod schedule_tests {
             actionable.len(),
         );
         if std::env::var_os("WOW_AMBIGUITY_DUMP").is_some() {
-            let mut rows: Vec<String> = actionable
-                .iter()
-                .map(|(a, b, what)| {
-                    // Canonical order within the pair, so two dumps diff by text.
-                    let (x, y) = if update.name(*a) <= update.name(*b) {
-                        (*a, *b)
-                    } else {
-                        (*b, *a)
-                    };
-                    format!(
-                        "  {}  <->  {}\n      on {}",
-                        update.name(x),
-                        update.name(y),
-                        what.iter()
-                            .map(|id| update.component(*id))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                })
-                .collect();
-            rows.sort();
-            for r in rows {
-                eprintln!("{r}");
-            }
+            dump_pairs(&update, actionable.iter().copied());
+            eprintln!("PostUpdate:");
+            dump_pairs(
+                &post,
+                post.conflicts.iter().map(|(a, b, what)| (*a, *b, what)),
+            );
         }
         ratchet(
             "Update (actionable)",

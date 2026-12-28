@@ -1575,8 +1575,9 @@ fn unit_move(
 ///
 /// What the object's effect list holds goes at once, its models closed and its sounds faded
 /// (`ReleaseEffects`, `0x614120`): a unit's release runs it (`CGUnit_C::Release`, `0x5fbc84`), and
-/// every object's destructor does as it is freed (`0x613be2`). `at` is the leave's place in the
-/// wire order.
+/// every object's destructor does as it is freed (`0x613be2`). The missiles stuck in it go just
+/// ahead (`0x6140f0`, at `0x5fbc7d` and `0x613bdb`), so none hangs on the fading body. `at` is the
+/// leave's place in the wire order.
 fn tear_down(mut ent: EntityWorldMut, at: crate::lanes::Stamp, freed: bool) {
     use crate::creature_anim::spell_visual::{SpellKitFx, SpellKitSound};
     let unit = ent
@@ -1585,6 +1586,7 @@ fn tear_down(mut ent: EntityWorldMut, at: crate::lanes::Stamp, freed: bool) {
     if unit || freed {
         let entity = ent.id();
         ent.world_scope(|w| {
+            crate::entities::free_stuck_missiles(w, entity);
             if let Some(mut fx) = w.get_resource_mut::<Messages<SpellKitFx>>() {
                 fx.write(SpellKitFx::Release {
                     entity,
