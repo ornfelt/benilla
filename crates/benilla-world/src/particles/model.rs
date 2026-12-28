@@ -6,6 +6,8 @@
 //! and the order its model pass draws them in is untraced. Rigged models are not animated: every
 //! spell geometry model probed is static.
 
+use std::collections::HashMap;
+
 use benilla_assets::coords::wow_to_bevy;
 use benilla_assets::M2Model;
 use bevy::camera::visibility::NoFrustumCulling;
@@ -45,7 +47,18 @@ pub(super) fn update_model_particles(
         ),
         With<ChildDraw>,
     >,
+    mut table: ResMut<crate::mat_anim_table::MatAnimTable>,
+    // Each instance material's slot in the table, whose row carries its over-life colour.
+    mut slots: Local<HashMap<AssetId<WowModelMaterial>, u16>>,
 ) {
+    // An instance material drops with its emitter; its slot goes back zeroed.
+    slots.retain(|id, slot| {
+        let live = materials.contains(*id);
+        if !live {
+            table.free(*slot);
+        }
+        live
+    });
     for mut emitter in &mut emitters {
         let Some(geometry) = emitter.geometry.clone() else {
             continue;
@@ -69,7 +82,7 @@ pub(super) fn update_model_particles(
                 .iter()
                 .enumerate()
                 .map(|(pi, sub)| {
-                    // A fresh material per instance: the over-life ramp writes its tint.
+                    // A fresh material per instance: its over-life colour is its own.
                     let mut throwaway = MaterialCache::default();
                     let material = model_material(
                         &mut throwaway,
@@ -102,7 +115,7 @@ pub(super) fn update_model_particles(
                         &light.0,
                         None, // no animated loop, so no placement key
                     );
-                    // Realized now: the over-life ramp writes it every frame.
+                    // Realized now: its slot, or without one its colour, is written into it.
                     crate::model_render::lazy::realize(&mut materials, material.id());
                     // The owner-last rung (`ParticleEmitter::owner_rung`), bucketed up: bevy keys
                     // pipelines on `depth_bias`, only buckets are pre-warmed, and a bucket never
@@ -110,6 +123,10 @@ pub(super) fn update_model_particles(
                     if let Some(m) = materials.get_mut(&material) {
                         if m.base.alpha_mode == AlphaMode::Blend {
                             m.base.depth_bias = benilla_formats::owner_last_rung_bucket(rung);
+                        }
+                        if let Some(slot) = table.alloc_spare() {
+                            m.extension.anim_slots.y = f32::from(slot);
+                            slots.insert(material.id(), slot);
                         }
                     }
                     let entity = commands
@@ -181,8 +198,12 @@ pub(super) fn update_model_particles(
                     }
                     *tag = MeshTag(crate::mesh_tag::alpha_bits(rgba[3]));
                 }
-                if let Some(m) = materials.get_mut(mat) {
-                    m.extension.tint = Vec4::new(rgba[0], rgba[1], rgba[2], 1.0);
+                let [r, g, b, _] = rgba;
+                if let Some(&slot) = slots.get(&mat.id()) {
+                    // A delta from the white the material was built with, so it is not written.
+                    table.set(slot, [r - 1.0, g - 1.0, b - 1.0, 0.0]);
+                } else if let Some(m) = materials.get_mut(mat) {
+                    m.extension.tint = Vec4::new(r, g, b, 1.0);
                 }
             }
         }
