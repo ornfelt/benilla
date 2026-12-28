@@ -207,6 +207,7 @@ schedule Last
   7 benilla_app::wdb::save_on_exit<benilla_app::names::NameCache>
     in OnAppExit
   8 benilla_world::dev_state::count_still_inputs
+    if benilla_world::dev_state::still_inputs_are_read
   9 benilla_app::player::camera_saved::save_on_exit
     in OnAppExit
   10 benilla_app::ui_text::engine::gpu::publish_sheet
