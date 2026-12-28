@@ -290,9 +290,9 @@ pub fn within_farclip(
 pub struct WorldCamera;
 
 /// The `nearclip` CVar's registered default, 0.1 (the string at `0x84fb48`, registered at
-/// `0x68867a`, record `[0xc7f348]`); the camera ctor's 1/9 (`0x50a6c0`) is overwritten from the
-/// record in the first frame, before it renders. The small near keeps the waterline-crossing band
-/// inches tall (`liquid::detect_submersion`), and the self-avatar fade completes over it
+/// `0x68867a`, record `[0xc7f348]`); the camera's constructor passes the record's value to its base
+/// (`0x50c101`, `0x50c109` → `0x50a720`). The small near keeps the waterline-crossing band inches
+/// tall (`liquid::detect_submersion`), and the self-avatar fade completes over it
 /// ([`crate::model_fade::self_model_fade_alpha`]), as in the reference, where both are
 /// `[cam+0x38]`.
 pub const NEARCLIP_DEFAULT: f32 = 0.1;
@@ -316,7 +316,7 @@ pub fn stamp_near_clip(
         }
     }
 }
-/// The camera's field-of-view parameter, `[cam+0x40]` = π/2 (the constructor, `0x50a707`).
+/// The camera's field-of-view parameter, `[cam+0x40]` = π/2 (`[0x8089b4]`, stored at `0x50a76b`).
 pub const CAM_FOV: f32 = std::f32::consts::FRAC_PI_2;
 
 /// The world camera's vertical field of view in radians at `aspect` (width over height): the

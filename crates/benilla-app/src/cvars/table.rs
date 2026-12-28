@@ -269,7 +269,7 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // `nearclip` (`0x68867a`: name `0x84ffb0`, default `0x84fb48` "0.1", flags 1, callback
     // `0x688d90`, record `[0xc7f348]`). The camera re-reads the record every frame: `0x511bc0`
     // (sole caller `0x483094`) stamps `[cam+0x38]` from it through the handle `[0xbe1078]` that
-    // `0x50b728` caches, overwriting the ctor's 1/9 (`0x3de38e39`);
+    // `0x50b728` caches, the value the constructor builds the camera with (`0x50c101`);
     // `benilla_world::view::stamp_near_clip` is that.
     // The callback's derived global `[0xc7b480]` has no reader. pfUI's `hdgraphic` writes
     // 0.06..0.30, inside `[0.01, 0.33]`.

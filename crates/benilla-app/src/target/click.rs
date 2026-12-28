@@ -303,6 +303,8 @@ pub(crate) struct ServiceArms<'w> {
     pub(crate) spirit: ResMut<'w, crate::ui_dialog_verbs::AreaSpiritHealer>,
     /// The NPC whose window is open (`[0xb4e2d0]`), the latch itself, checked before the ladder.
     pub(crate) interact: Res<'w, crate::ui_session::InteractLatch>,
+    /// The designer's cell (`[0xbdcee8]`), which bit 10's `0x5e00e0` tests.
+    tabard: Res<'w, crate::ui_tabard::TabardOpen>,
 }
 
 /// The re-click gate (`0x5f0251`), before the ladder: a right-click on the NPC whose window is
@@ -1132,6 +1134,18 @@ impl Dispatch<'_, '_> {
                     .push_world(Box::new(move |world: &mut World| {
                         crate::ui_trainer::talk_to_trainer(world, guid)
                     }));
+            }
+            ServiceAction::TalkToTabardVendor => {
+                debug!("right-click interact: {guid:#x} (tabard designer)");
+                let designer = self.service.tabard.npc().unwrap_or(0);
+                let refusal = self_store.and_then(|me| {
+                    crate::ui_petition::tabard_vendor_activate(guid, designer, me, &self.seam.net)
+                });
+                if let Some(key) = refusal {
+                    self.feedback
+                        .errors
+                        .push(crate::ui_action::UiError::key(key));
+                }
             }
             ServiceAction::AskBinder => {
                 debug!("right-click interact: {guid:#x} (innkeeper — CONFIRM_BINDER, no packet)");
@@ -2082,14 +2096,16 @@ pub(crate) enum ServiceAction {
     /// `TalkToTrainer` (`0x5f0385` → `0x5df680`): the asked guid, the open trainer closed, then
     /// `CMSG_TRAINER_LIST`.
     TalkToTrainer,
+    /// `TalkToTabardVendor` (`0x5f051a` → `0x5e00e0`): its same-vendor and display checks, then
+    /// `MSG_TABARDVENDOR_ACTIVATE`.
+    TalkToTabardVendor,
     /// Nothing goes out; the payload says why, for the debug line.
     Silent(&'static str),
 }
 
 /// A taken arm → what benilla does. `cursor_sale` is the guid of a mode-1 item on the cursor, as
 /// the reference's `GetCursorItem 0x494c60`. The spirit arms are ghost-gated (`0x5df74a`,
-/// `0x5df962`: `PLAYER_FLAGS` bit 4), silent for the living. The tabard arm's shapeshift refusal
-/// (`ERR_EMBLEMERROR_NOTABARDGEOSET`) and same-vendor no-op are not built.
+/// `0x5df962`: `PLAYER_FLAGS` bit 4), silent for the living.
 pub(crate) fn service_action(
     arm: ServiceArm,
     guid: u64,
@@ -2124,9 +2140,7 @@ pub(crate) fn service_action(
         ServiceArm::Petitioner => {
             ServiceAction::Send(ClientCommand::PetitionShowList { npc: guid })
         }
-        ServiceArm::TabardDesigner => {
-            ServiceAction::Send(ClientCommand::TabardVendorActivate { npc: guid })
-        }
+        ServiceArm::TabardDesigner => ServiceAction::TalkToTabardVendor,
         ServiceArm::Battlemaster => {
             ServiceAction::Send(ClientCommand::BattlemasterHello { npc: guid })
         }
@@ -2535,6 +2549,7 @@ mod tests {
             ServiceAction::AskSpiritHealer => "ask-spirit-healer".to_string(),
             ServiceAction::AcquireSpiritGuide => "acquire-spirit-guide".to_string(),
             ServiceAction::TalkToTrainer => "talk-to-trainer".to_string(),
+            ServiceAction::TalkToTabardVendor => "talk-to-tabard-vendor".to_string(),
             ServiceAction::Silent(_) => "silent".to_string(),
         };
         assert!(matches!(
@@ -2577,7 +2592,7 @@ mod tests {
         assert_eq!(sent(ServiceArm::SpiritHealer, true), "ask-spirit-healer");
         assert!(matches!(
             service_action(ServiceArm::TabardDesigner, 0x42, false, None),
-            ServiceAction::Send(ClientCommand::TabardVendorActivate { npc: 0x42 })
+            ServiceAction::TalkToTabardVendor
         ));
         assert!(matches!(
             service_action(ServiceArm::Battlemaster, 0x42, false, None),
@@ -2630,6 +2645,7 @@ mod tests {
                     ServiceAction::AskSpiritHealer => "ask-xp-loss".into(),
                     ServiceAction::AcquireSpiritGuide => "acquire-spirit-guide".into(),
                     ServiceAction::TalkToTrainer => "talk-to-trainer".into(),
+                    ServiceAction::TalkToTabardVendor => "talk-to-tabard-vendor".into(),
                     ServiceAction::Silent(w) => format!("silent {w}"),
                 };
                 let empty = describe(service_action(arm, VENDOR, ghost, None));
@@ -2835,6 +2851,7 @@ mod tests {
         world.init_resource::<crate::death::DeathNet>();
         world.init_resource::<crate::ui_dialog_verbs::AreaSpiritHealer>();
         world.init_resource::<crate::ui_session::InteractLatch>();
+        world.init_resource::<crate::ui_tabard::TabardOpen>();
         world.init_resource::<crate::ui_action::UiErrorKeys>();
         world.init_resource::<crate::ui_cast::CastReports>();
         world.init_resource::<crate::spell::PendingCast>();

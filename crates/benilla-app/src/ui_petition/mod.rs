@@ -33,7 +33,7 @@ mod steps;
 
 pub(crate) use lane::{PetitionEvent, PetitionLane};
 pub(crate) use live::PetitionLive;
-pub(crate) use steps::PetitionSteps;
+pub(crate) use steps::{tabard_vendor_activate, PetitionSteps};
 
 /// The registrar's cells, apart from [`PetitionState`] so a close of the registrar leaves the
 /// charter: its NPC (`[0xbdceb0]`), which a close zeroes (`0x4f502b`), and the showlist's first
