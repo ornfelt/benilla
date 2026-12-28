@@ -981,10 +981,30 @@ pub(crate) use spell_visual::{
     SpellVisuals,
 };
 
+/// The stand state a unit's animation last answered, its `[+0xc1c]`: 0 from the constructor
+/// (`0x5fae56`), then the live one after the byte's watch (`0x612877`) and after a pick on a loaded
+/// model (`0x5fd9fb`) with bit `0x40` of `[+0xd58]` up (`0x5fda25`, `0x5fda75`). It lives as long
+/// as the object, across a rebuilt driver and a release.
+#[derive(Component, Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub(crate) struct LastStandState(u8);
+
+impl LastStandState {
+    /// The create hook's for an update type 3 create (`0x5fba5d`): underground, so the first pick
+    /// plays Birth.
+    pub(crate) const SPAWNED: Self = Self(select::SUBMERGED);
+
+    /// The byte's watch while its object is brought back: it stores the state (`0x612877`) and its
+    /// plays are refused (`0x5fe30d`), so the pick that ends the reactivation (`0x5fbe21`) sees no
+    /// change.
+    pub(crate) fn answered(state: u8) -> Self {
+        Self(state)
+    }
+}
+
 /// The per-unit animation state machine; `Transform` is required, its scale divides the rate, and
-/// so is the unit's [`CommittedSheath`], which outlives a rebuilt driver.
+/// so are the unit's [`CommittedSheath`] and [`LastStandState`], which outlive a rebuilt driver.
 #[derive(Component)]
-#[require(Transform, CommittedSheath)]
+#[require(Transform, CommittedSheath, LastStandState)]
 pub(crate) struct AnimDriver {
     mode: Mode,
     /// The targeted gait id, to cross-fade only on a change; `None` forces a fresh pick.
@@ -1047,6 +1067,10 @@ pub(crate) struct AnimDriver {
     /// The Special wanted last frame. Its edge is a play in the reference and clears the deferred
     /// cache (`0x5fe48e`); its level must not, so a fast-path park survives mid-air.
     last_special: Option<Special>,
+    /// The arc's Special last frame; `None` before this driver's first, whose arc is no edge.
+    last_arc: Option<Option<Special>>,
+    /// Whether the arc's own plays, which ask no resolver, are over what stand state 9 asks for.
+    arc_over: bool,
     /// The airborne snapshot node `leave_special` stopped, named so the rate sync does not
     /// restart it (a standing locomotion clip also reads rate 0). A symptom fix for the swim hop's
     /// short kick, its mechanism open: the reference's blend source keeps running, so it stays
@@ -1130,6 +1154,8 @@ impl Default for AnimDriver {
             gait_rate: 1.0,
             mount_display: 0,
             last_special: None,
+            last_arc: None,
+            arc_over: false,
             frozen: None,
             death_end: None,
         }

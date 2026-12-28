@@ -165,6 +165,13 @@ pub(super) fn run(
                 drv.gait = None;
             }
         }
+        // A Birth's flag (`[+0xd58] & 8`) claims the pick chain until its clip ends (`0x5fd05c`),
+        // against locomotion, every pose and the arc it began in, whose freeze then holds its last
+        // frame. Going underground again plays over it (`0x61282b`), and so do an arc's own plays,
+        // which the driver takes out of this mode first.
+        Mode::Exiting(select::Special::Pose(select::SUBMERGED), exit)
+            if special != Some(select::Special::Pose(select::SUBMERGED))
+                && (airborne_frozen || !oneshot_finished(player, anims, exit, catalog)) => {}
         Mode::Exiting(sp, exit) => {
             // Pose stand-ups only; a jump lands through `Mode::Land`.
             if let Some(next) = special {
