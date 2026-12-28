@@ -17,9 +17,10 @@
 //!   listeners run inside it (`0x6e4a50`);
 //! - when the unit is the selection (`0xb4e2d8`, read after those listeners, `0x6058ea`),
 //!   `SetSelection(0, 0)` (`0x605901`) and then `StopAutoRepeatSpell 0x6ea080` (`0x605906`);
-//! - the tail from `0x60590b`: the quest marker, the missiles, the effects, a sound, the auto-move
-//!   stop (`0x605938`), which finds none (the health watcher's tick ended it first, `0x60479c`,
-//!   [`crate::player::AutoMoveStop`]), and `0x4931c0` on the unit's guid (`0x605950`).
+//! - the tail from `0x60590b`: the quest marker, the missiles (those stuck in it here,
+//!   `0x60591b`), the effects, a sound, the auto-move stop (`0x605938`), which finds none (the
+//!   health watcher's tick ended it first, `0x60479c`, [`crate::player::AutoMoveStop`]), and
+//!   `0x4931c0` on the unit's guid (`0x605950`).
 //!
 //! The health watcher runs it inside the update packet that wrote the health (`0x6046f0` at
 //! `0x6047a3`). Here the packet's end runs each death's legs in place ([`crate::field_callbacks`]),
@@ -82,6 +83,8 @@ pub(crate) fn died(world: &mut World, e: FieldChanged) {
     }
     crate::lanes::step(world, |world| step(world, unit_died_cancel, e));
     crate::lanes::step(world, |world| step(world, unit_died_deselect, e));
+    // The missiles stuck in it (`0x6140f0` at `0x60591b`).
+    crate::entities::free_stuck_missiles(world, e.entity);
     // The tail's `0x4931c0` on the unit's guid (`0x605950`, `dl = 1`): no goodbye.
     crate::lanes::step(world, |world| {
         crate::ui_session::release_cell(world, e.guid, false)
