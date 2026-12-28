@@ -376,6 +376,9 @@ pub(crate) struct Player {
     /// the teleport is pending (`MovementHandler.cpp:819`), so `drive_self_ride` drops the ride
     /// without mirroring its stale pose and sends no `CMSG_MOVE_SPLINE_DONE`.
     pub(super) ride_abort: bool,
+    /// A same-map teleport snapped us before we took control, so control starts there and not at
+    /// the create's pose, which the teleport's relocation makes stale.
+    pub(super) placed_by_teleport: bool,
     /// A `MSG_MOVE_WORLDPORT_ACK` owed at the settle release: the reference sends it only after its
     /// blocking load returns (`0x401cae`, after `0x66fbe0`), and vmangos has no load timeout. A
     /// riding crossing never settles and acks at once.
