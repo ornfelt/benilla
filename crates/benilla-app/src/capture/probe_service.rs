@@ -487,6 +487,9 @@ fn service_probe(
                             ServiceAction::AcquireSpiritGuide => {
                                 "adopts the area spirit healer; the packet leaves from the cache"
                             }
+                            ServiceAction::TalkToTabardVendor => {
+                                "the tabard designer, whose window this probe does not watch"
+                            }
                             ServiceAction::Silent(w) => w,
                             ServiceAction::Send(_)
                             | ServiceAction::SellFromCursor(_)

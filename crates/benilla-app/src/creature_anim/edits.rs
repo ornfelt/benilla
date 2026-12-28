@@ -43,6 +43,8 @@ pub(crate) enum UnitEdit {
     StopSpellKits { entity: Entity, spell_id: u32 },
     /// The sticky auto-repeat arm (`0x6e593b`, `|= 0x200`).
     ArmAutoRepeat(Entity),
+    /// The arm's clear alone, an ammo refusal's (`0x6e1e45`, `&= !0x200`).
+    DisarmAutoRepeat(Entity),
     /// The local auto-repeat stop's unit leg (`0x6ea080`): the arm (`0x6ea113`), the precast of
     /// the repeat spell `spell_id` (`0x6ea12b`), that spell's kits (`0x614150(spell, 0)` at
     /// `0x6ea139`: its [`Casting`] and a [`CastEventKind::Reap`]) and the nock (`0x6ea140`).
@@ -77,7 +79,9 @@ impl UnitEdit {
             Self::ReapCasting { .. } | Self::AbortCasting { .. } | Self::StopSpellKits { .. } => {
                 vec![std::any::TypeId::of::<Casting>()]
             }
-            Self::ArmAutoRepeat(_) => vec![std::any::TypeId::of::<AutoRepeatArmed>()],
+            Self::ArmAutoRepeat(_) | Self::DisarmAutoRepeat(_) => {
+                vec![std::any::TypeId::of::<AutoRepeatArmed>()]
+            }
             Self::ClearAutoRepeat { .. } => vec![
                 std::any::TypeId::of::<AutoRepeatArmed>(),
                 std::any::TypeId::of::<Precast>(),
@@ -112,6 +116,7 @@ impl UnitEdit {
                 spell_id: 0,
             },
             Self::ArmAutoRepeat(entity),
+            Self::DisarmAutoRepeat(entity),
             Self::ClearAutoRepeat {
                 entity,
                 spell_id: 0,
@@ -140,6 +145,7 @@ impl UnitEdit {
                 | Self::AbortCasting { .. }
                 | Self::StopSpellKits { .. }
                 | Self::ArmAutoRepeat(_)
+                | Self::DisarmAutoRepeat(_)
                 | Self::ClearAutoRepeat { .. }
                 | Self::StartPrecast { .. }
                 | Self::SendPrecast { .. }
@@ -171,6 +177,7 @@ impl UnitEdit {
             | Self::AbortCasting { .. }
             | Self::StopSpellKits { .. }
             | Self::ArmAutoRepeat(_)
+            | Self::DisarmAutoRepeat(_)
             | Self::StartAttack { .. }
             | Self::EndAttack(_) => None,
         }
@@ -389,7 +396,7 @@ fn apply(world: &mut World, edits: Vec<Queued>) {
                     unit.insert(AutoRepeatArmed);
                 }
             }
-            UnitEdit::ClearAutoRepeat { entity, .. } => {
+            UnitEdit::DisarmAutoRepeat(entity) | UnitEdit::ClearAutoRepeat { entity, .. } => {
                 if let Ok(mut unit) = world.get_entity_mut(entity) {
                     unit.remove::<AutoRepeatArmed>();
                 }

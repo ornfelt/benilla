@@ -332,39 +332,32 @@ fn parse_group(mogp: &[u8]) -> Result<WmoGroup> {
                     });
                 }
             }
-            b"QILM" => g.liquid = parse_mliq(s)?,
+            b"QILM" => g.liquid = parse_mliq(s),
             _ => {}
         }
     }
     Ok(g)
 }
 
-/// Parse an `MLIQ` payload into a [`WmoLiquid`]; no liquid when the grid is empty, oversized or
-/// longer than the payload, so the group still renders.
-fn parse_mliq(s: &[u8]) -> Result<Option<WmoLiquid>> {
+/// Parse an `MLIQ` payload into a [`WmoLiquid`]; no liquid when the header is cut or the grid is
+/// empty, oversized or longer than the payload, so the group still renders.
+fn parse_mliq(s: &[u8]) -> Option<WmoLiquid> {
     // SMOLiquidHeader, 30 B: xverts@0 yverts@4 xtiles@8 ytiles@12 base[f32;3]@16
     // materialId(u16)@28; then 8-byte vertices (height at +4), then 1-byte tile flags.
-    let (Some(xverts), Some(yverts), Some(xtiles), Some(ytiles)) =
-        (s.u32_at(0), s.u32_at(4), s.u32_at(8), s.u32_at(12))
-    else {
-        return Ok(None);
-    };
+    let (xverts, yverts) = (s.u32_at(0)?, s.u32_at(4)?);
+    let (xtiles, ytiles) = (s.u32_at(8)?, s.u32_at(12)?);
     let nverts = (xverts as usize).saturating_mul(yverts as usize);
     let ntiles = (xtiles as usize).saturating_mul(ytiles as usize);
     // A corrupt header must not size gigabytes; real grids are about 32² at most.
     if nverts == 0 || ntiles == 0 || nverts > 1 << 20 || ntiles > 1 << 20 {
-        return Ok(None);
+        return None;
     }
-    let base = [
-        s.f32_at(16).ok_or(Error::Truncated("MLIQ"))?,
-        s.f32_at(20).ok_or(Error::Truncated("MLIQ"))?,
-        s.f32_at(24).ok_or(Error::Truncated("MLIQ"))?,
-    ];
-    let material_id = s.u16_at(28).ok_or(Error::Truncated("MLIQ"))?;
+    let base = [s.f32_at(16)?, s.f32_at(20)?, s.f32_at(24)?];
+    let material_id = s.u16_at(28)?;
     let vbase = 30usize;
     let tbase = vbase + nverts * 8;
     if s.len() < tbase + ntiles {
-        return Ok(None); // the declared grid runs past the payload: no liquid
+        return None; // the declared grid runs past the payload: no liquid
     }
     let heights: Vec<f32> = (0..nverts)
         .map(|k| s.f32_at(vbase + k * 8 + 4).unwrap_or(0.0))
@@ -372,7 +365,7 @@ fn parse_mliq(s: &[u8]) -> Result<Option<WmoLiquid>> {
     // Byte 0 of each vertex, in bounds by the `tbase` check above.
     let opacity: Vec<u8> = (0..nverts).map(|k| s[vbase + k * 8]).collect();
     let tile_flags = s[tbase..tbase + ntiles].to_vec();
-    Ok(Some(WmoLiquid {
+    Some(WmoLiquid {
         xverts,
         yverts,
         xtiles,
@@ -382,7 +375,7 @@ fn parse_mliq(s: &[u8]) -> Result<Option<WmoLiquid>> {
         heights,
         opacity,
         tile_flags,
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -497,6 +490,23 @@ mod tests {
             panic!("expected a group");
         };
         assert!(g.liquid.is_none());
+    }
+
+    #[test]
+    fn mliq_header_cut_anywhere_yields_no_liquid_and_keeps_the_group() {
+        // A 2×2-vertex (1×1-tile) header, base and materialId zero, cut after each of its bytes.
+        let mut header = [2u32, 2, 1, 1].map(u32::to_le_bytes).concat();
+        header.resize(30, 0);
+        for n in 0..=header.len() {
+            let mut mogp = vec![0u8; 68];
+            mogp.extend(chunk(b"TVOM", &[0u8; 12]));
+            mogp.extend(chunk(b"QILM", &header[..n]));
+            let Ok(ParsedWmo::Group(g)) = parse(&chunk(b"PGOM", &mogp)) else {
+                panic!("a {n}-byte MLIQ failed the group");
+            };
+            assert!(g.liquid.is_none(), "{n}-byte MLIQ");
+            assert_eq!(g.vertex_positions.len(), 1, "{n}-byte MLIQ");
+        }
     }
 
     #[test]

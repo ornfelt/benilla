@@ -53,21 +53,18 @@ schedule FixedPostUpdate
     in AnonymousSet(0), Propagate@2
   4 avian3d::collision::collider::collider_transform::plugin::propagate_collider_transforms
     in Propagate@2
-  5 avian3d::physics_transform::transform_to_position
+  5 benilla_world::physics_sync::moved_transforms_to_position
     in TransformToPosition
-    if <avian3d::physics_transform::PhysicsTransformPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
   6 avian3d::collision::collider::backend::update_collider_scale<avian3d::collision::collider::parry::Collider>
     in Prepare
   7 avian3d::schedule::run_physics_schedule
     in StepSimulation
-  8 avian3d::physics_transform::position_to_transform
-    in PositionToTransform
-    if <avian3d::physics_transform::PhysicsTransformPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
-  9 avian3d::collision::collider::backend::update_collider_mass_properties<avian3d::collision::collider::parry::Collider>
+  8 avian3d::collision::collider::backend::update_collider_mass_properties<avian3d::collision::collider::parry::Collider>
     in UpdateColliderMassProperties
+  9 avian3d::physics_transform::position_to_transform
+    in PositionToTransform
   10 bevy_ecs::message::update::signal_message_update_system
   set AnonymousSet(0)
-    if <avian3d::physics_transform::PhysicsTransformPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
   set First
   set Last
   set PositionToTransform

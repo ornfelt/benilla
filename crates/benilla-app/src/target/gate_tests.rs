@@ -748,3 +748,47 @@ fn talking_to_an_npc_with_status_one_triggers_unavailable_quest_givers() {
         );
     }
 }
+
+/// A right-click on a tabard designer runs `TalkToTabardVendor` (`0x5f051a` → `0x5e00e0`): nothing
+/// while the designer is open on that NPC (`0x5e00e6`-`0x5e00fc`), the refusal line while our
+/// display is not our native one (`0x5e0102`-`0x5e0116`), else the activate.
+#[test]
+fn a_tabard_designers_click_runs_the_openers_checks() {
+    /// `UNIT_FIELD_DISPLAYID` and `UNIT_FIELD_NATIVEDISPLAYID`.
+    const DISPLAY: u16 = 131;
+    const NATIVE_DISPLAY: u16 = 132;
+    const NATIVE: u32 = 49;
+    const DISGUISE: u32 = 2281;
+    const REFUSED: &[&str] = &["ERR_EMBLEMERROR_NOTABARDGEOSET"];
+    let cases = [
+        ("undisguised", NATIVE, None, true, &[][..]),
+        ("disguised", DISGUISE, None, false, REFUSED),
+        ("open on this NPC", NATIVE, Some(NPC), false, &[]),
+        ("open on it, disguised", DISGUISE, Some(NPC), false, &[]),
+        ("open on another NPC", NATIVE, Some(FOE), true, &[]),
+    ];
+    let clicked = cases.map(|(what, display, open_on, ..)| {
+        let mut f = fix(false);
+        f.app.world_mut().init_resource::<crate::player::Player>();
+        f.merge_mine(&[(DISPLAY, display), (NATIVE_DISPLAY, NATIVE)]);
+        if let Some(vendor) = open_on {
+            f.app
+                .world_mut()
+                .resource_mut::<crate::ui_tabard::TabardOpen>()
+                .open(vendor);
+        }
+        let designer = cursor_mode::npc_flags::TABARDDESIGNER;
+        let npc = f.unit_with(NPC, 3.0, &[(FIELD_UNIT_NPC_FLAGS, designer)]);
+        f.press_on(npc, NPC, false);
+        f.right_click();
+        let activated = f
+            .sent()
+            .iter()
+            .any(|c| matches!(c, ClientCommand::TabardVendorActivate { npc: NPC }));
+        (what, activated, f.errors())
+    });
+    assert_eq!(
+        clicked,
+        cases.map(|(what, _, _, activates, lines)| (what, activates, lines.to_vec()))
+    );
+}

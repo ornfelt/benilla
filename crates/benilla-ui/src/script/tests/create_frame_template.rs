@@ -657,3 +657,110 @@ fn a_template_scroll_child_loads_ahead_of_the_frames_and_the_instances_wins() {
         .unwrap());
     assert!(s.errors().is_empty(), "{:?}", s.errors());
 }
+
+/// Templates for the `parent=` walk: `Host` named directly, through a chain, by the nearest of two,
+/// blocked by an empty attribute, and missed.
+fn parent_templates() -> UiScript {
+    let s = script();
+    register(
+        &s,
+        r#"<Ui>
+             <Frame name="Host"/>
+             <Frame name="Other"/>
+             <Frame name="HostTemplate" virtual="true" parent="Host">
+               <Scripts><OnLoad>LoadParent = this:GetParent()</OnLoad></Scripts>
+             </Frame>
+             <Frame name="ChainTemplate" virtual="true" inherits="HostTemplate"/>
+             <Frame name="NearTemplate" virtual="true" inherits="HostTemplate" parent="Other"/>
+             <Frame name="EmptyTemplate" virtual="true" inherits="HostTemplate" parent=""/>
+             <Frame name="MissTemplate" virtual="true" inherits="HostTemplate" parent="Nowhere"/>
+           </Ui>"#,
+    );
+    s
+}
+
+/// With no parent argument the frame is made under the first `parent=` up the template's chain
+/// (`0x6ee390`-`0x6ee3c2`), before its `OnLoad`.
+#[test]
+fn with_no_parent_argument_the_templates_parent_is_taken() {
+    let mut s = parent_templates();
+    for (template, parent) in [
+        ("HostTemplate", "Host"),
+        ("ChainTemplate", "Host"),
+        ("NearTemplate", "Other"),
+    ] {
+        s.run(&format!(
+            r#"LoadParent = nil; F = CreateFrame("Frame", nil, nil, "{template}")"#
+        ))
+        .unwrap();
+        assert!(
+            s.eval::<bool>(&format!(
+                "return F:GetParent() == {parent} and LoadParent == {parent}"
+            ))
+            .unwrap(),
+            "{template}"
+        );
+    }
+    // The frame follows its parent as any child does.
+    s.run("Other:Hide()").unwrap();
+    assert!(s
+        .eval::<bool>("return F:IsShown() and not F:IsVisible()")
+        .unwrap());
+    assert!(s.take_errors().is_empty());
+    assert!(s.take_warnings().is_empty());
+}
+
+/// A parent argument puts an empty `parent=` on the node (`0x70623b`), which ends the walk.
+#[test]
+fn a_parent_argument_wins_over_the_templates_parent() {
+    let mut s = parent_templates();
+    for template in ["HostTemplate", "ChainTemplate", "MissTemplate"] {
+        assert!(
+            s.eval::<bool>(&format!(
+                r#"return CreateFrame("Frame", nil, Other, "{template}"):GetParent() == Other"#
+            ))
+            .unwrap(),
+            "{template}"
+        );
+    }
+    assert!(s.take_warnings().is_empty());
+}
+
+/// The name is set after the parent (`0x6ee4d6`), so its `$parent` is the template's parent.
+#[test]
+fn the_name_expands_against_the_templates_parent() {
+    let s = parent_templates();
+    s.run(r#"F = CreateFrame("Frame", "$parentMade", nil, "ChainTemplate")"#)
+        .unwrap();
+    assert_eq!(s.eval::<String>("return F:GetName()").unwrap(), "HostMade");
+    assert!(s
+        .eval::<bool>("return HostMade == F and TopMade == nil")
+        .unwrap());
+}
+
+/// An empty `parent=` ends the walk and keeps the argument's none (`0x6ee3c4`); one that names no
+/// frame leaves the frame parentless (`0x6ee3ef`).
+#[test]
+fn an_empty_or_missing_template_parent_makes_a_parentless_frame() {
+    let mut s = parent_templates();
+    for (template, name) in [("EmptyTemplate", "Empty"), ("MissTemplate", "Missed")] {
+        s.run(&format!(
+            r#"F = CreateFrame("Frame", "$parent{name}", nil, "{template}")"#
+        ))
+        .unwrap();
+        assert!(
+            s.eval::<bool>(&format!(
+                "return F:GetParent() == nil and F == Top{name} and LoadParent == nil"
+            ))
+            .unwrap(),
+            "{template}"
+        );
+    }
+    assert!(s.take_errors().is_empty());
+    let warnings = s.take_warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(
+        warnings[0].ends_with("Couldn't find frame parent: Nowhere"),
+        "{warnings:?}"
+    );
+}

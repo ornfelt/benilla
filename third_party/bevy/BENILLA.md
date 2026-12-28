@@ -719,8 +719,9 @@ the same repository's.
   (the analysis re-run: 232 dead functions were left, three of them kept by the second part).
   Gone: `App`'s and `SubApp`'s unused builders and accessors (`sub_app(_mut)`, `get_sub_app`,
   `sub_apps(_mut)`, `remove_sub_app`, `update_sub_app_by_label`, `init_schedule`,
-  `configure_schedules`, `register_system`, `register_type_data`, `remove_systems_in_set`,
-  `allow_ambiguous_component`, `register_disabling_component`, `get_error_handler`,
+  `configure_schedules`, `register_system`, `register_type_data`, `remove_systems_in_set`
+  (back, "What came back"), `allow_ambiguous_component`, `register_disabling_component`,
+  `get_error_handler`,
   `SubApp::add_plugins`, `take_extract`), `PluginGroupBuilder`'s `enable`/`try_add`,
   `FixedMainScheduleOrder`'s inserts, `ScheduleRunnerPlugin`'s `run_once`/`run_loop`,
   `TaskPoolOptions::with_num_threads`, `AppExit::is_success`; `Query`'s unused methods
@@ -765,7 +766,8 @@ the same repository's.
   sorted variants, `sort`, the push/pop pairs; `place` and `place_most_recent` stay, and their
   `self.insert` calls were the inherent `Vec`/`SmallVec` ones); `ScheduleError::ScheduleNotFound`;
   `ScheduleCleanupPolicy`'s `RemoveSystemsOnly` and `RemoveSystemsOnlyAllowBreakages` with their
-  arms; `RunMode::Once` with its runner arm; and `RemovedSystem`, so `unregister_system(_cached)`
+  arms (the first is back, "What came back"); `RunMode::Once` with its runner arm; and
+  `RemovedSystem`, so `unregister_system(_cached)`
   return `Result<(), _>` and drop the removed system themselves (the missing-system error stays).
   Kept: `TriggerContext`'s unread `event_key` (the observers' safety contracts are written in its
   terms), `ComponentRelationshipAccessor`'s unread fields (the `Component` derive writes them),
@@ -1374,6 +1376,16 @@ The merge of `main` through `013423de` brought callers of two more, restored the
 Neither adds a system, set or ordering. That merge's `frame_pace::main_thread_clock` removed the
 render world's `TimeReceiver`, the channel cut above, so it is not restored: with no sender,
 `time_system` already reads the clock as that system makes it.
+
+The merge of `main` through `0821f1c8` brought a caller of three more, restored the same way:
+
+- `bevy_app`: `App::remove_systems_in_set` and `SubApp`'s (`benilla-world`'s `physics_sync.rs`,
+  which takes avian's transform sync out of `FixedPostUpdate`).
+- `bevy_ecs`: `ScheduleCleanupPolicy::RemoveSystemsOnly` with its arm in
+  `ScheduleGraph::remove_systems_in_set` (the same call). `RemoveSystemsOnlyAllowBreakages` stays
+  cut.
+
+They add no system, set or ordering themselves.
 
 ## How to check
 

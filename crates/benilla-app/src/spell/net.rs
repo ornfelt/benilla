@@ -1336,7 +1336,7 @@ fn cast_result_rest(
         );
         // The line, then the tail: the spell in flight popped with its failed flag and no packet
         // (`0x6e2213`), its event fired while the record's caster holds.
-        core.report(fail, true, reaches);
+        core.report(fail, true, reaches, self_e, edits);
         // The bit-25 revert (`0x6e73cc`-`0x6e73e6`), the handler's, after the report: every
         // failure but 0x3c of a cooldown-on-event spell removes its parked record (a failed Feign
         // Death, Stealth or Shadowform), 0x17 too, which leaves only the report early.
@@ -3961,7 +3961,7 @@ mod tests {
         app.world_mut().resource_mut::<AutoRepeatActive>().0 = Some(75);
 
         let (tx, rx) = crossbeam_channel::unbounded();
-        let fire_fail = |app: &mut App, reason: u8| {
+        let fire_fail = |app: &mut App, spell_id: u32, reason: u8| {
             let tx = tx.clone();
             app.world_mut()
                 .run_system_once(
@@ -3975,7 +3975,7 @@ mod tests {
                           mut auto_repeat: ResMut<AutoRepeatActive>| {
                         let net = crate::net::NetCommands(tx.clone());
                         cast_result(
-                            75,
+                            spell_id,
                             false,
                             Some(reason),
                             None,
@@ -3999,7 +3999,7 @@ mod tests {
         };
 
         // Reason 0x17 is the one skip (`6e1ce1 cmp cl,0x17; je`): armed stays armed.
-        fire_fail(&mut app, 0x17);
+        fire_fail(&mut app, 75, 0x17);
         assert_eq!(app.world().resource::<AutoRepeatActive>().0, Some(75));
         assert!(app
             .world()
@@ -4007,8 +4007,15 @@ mod tests {
             .get::<AutoRepeatArmed>()
             .is_some());
 
+        // Another spell's ammo refusal clears the arm (`0x6e1e45`) and leaves the key.
+        fire_fail(&mut app, 3044, 0x30);
+        assert!(!app.world().entity(self_e).contains::<AutoRepeatArmed>());
+        assert_eq!(app.world().resource::<AutoRepeatActive>().0, Some(75));
+        assert!(rx.try_iter().next().is_none(), "no cancel goes out");
+        app.world_mut().entity_mut(self_e).insert(AutoRepeatArmed);
+
         // SPELL_FAILED_INTERRUPTED, the deselect's wire form, runs the full cancel.
-        fire_fail(&mut app, 0x1e);
+        fire_fail(&mut app, 75, 0x1e);
         assert_eq!(
             app.world().resource::<AutoRepeatActive>().0,
             None,

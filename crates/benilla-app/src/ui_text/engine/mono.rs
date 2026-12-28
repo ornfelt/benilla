@@ -231,7 +231,8 @@ fn sweep(
 }
 
 /// The span procedure's jitter in px: 24/1024 at high precision, which a size under 24 px sets,
-/// else 2/64 (`0x7dabe0`; the size test `0x7d34b4`-`0x7d34bb`, read at `0x7daae4`).
+/// else 2/64 (`0x7dabe0`; the TrueType loader's size test `0x7d3e04`-`0x7d3e0b`, read at
+/// `0x7daae4`).
 fn jitter(ppem: u16) -> f64 {
     if ppem < 24 {
         24.0 / 1024.0

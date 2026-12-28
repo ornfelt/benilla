@@ -27,8 +27,8 @@ use benilla_world::view::FovZoom;
 /// `0x4c`, the aura name the reference's effect walk matches.
 const SPELL_AURA_FAR_SIGHT: u32 = 76;
 
-/// The reference's unzoomed `[camera+0x40]` in degrees (`π/2`, its constructor's value at
-/// `0x50a706`), used only as a denominator.
+/// The reference's unzoomed `[camera+0x40]` in degrees (`π/2`, `[0x8089b4]`, stored at
+/// `0x50a76b`), used only as a denominator.
 const REFERENCE_DEFAULT_DEGREES: f32 = 90.0;
 
 /// The held scope as a fraction of the normal field of view. `None` is no override;
