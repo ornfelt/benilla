@@ -1,5 +1,12 @@
 use super::*;
 
+/// `lod` off: every chunk at level 3.
+pub(super) fn full_detail() -> TerrainLod {
+    let mut lod = TerrainLod::default();
+    lod.on = false;
+    lod
+}
+
 /// The eye at the origin looking down −Z (WoW north), a 90° square lens with no near offset, so
 /// `x/z` and `y/z` are the plain slopes.
 fn level_view() -> HorizonView {
@@ -226,6 +233,28 @@ fn an_occluder_must_lie_inside_the_feed() {
     assert_eq!(w.stats.occluders, 0);
 }
 
+/// A far chunk adds every second vertex of its rows (`[0x810f70]`), as its coarser mesh draws them:
+/// notches between those show what lies behind at the near level and are bridged at the far one.
+#[test]
+fn a_far_chunks_rows_take_every_second_vertex() {
+    let view = level_view();
+    let half = benilla_formats::CHUNK_SIZE / 2.0;
+    let mut ridge = flat_chunk(100.0 + benilla_formats::CHUNK_SIZE, half, 30.0);
+    for k in [1, 3, 5, 7] {
+        ridge[k][2] = 0.0;
+    }
+    let mut far = TerrainLod::default();
+    far.set_dist(50.0);
+    let hides = |lod| {
+        let chunks = [chunk(0, &ridge, 0)].into_iter();
+        let w = walk_from(&view, lod, 0.0, 1000.0, chunks, |_, _| true);
+        assert_eq!(w.stats.occluders, 1);
+        horizon_of(view, w).hides_sphere(Vec3::new(0.0, 5.0, -300.0), 2.0)
+    };
+    assert!(!hides(full_detail()));
+    assert!(hides(far));
+}
+
 /// Inside a building the feed starts at the window's reach plus the margin (`0x6811a9`): the ridge
 /// short of it hides what lies behind but never occludes through the doorway.
 #[test]
@@ -235,6 +264,7 @@ fn a_window_walk_takes_no_occluder_short_of_its_reach() {
     let ridge = flat_chunk(100.0 + benilla_formats::CHUNK_SIZE, half, 30.0);
     let w = walk_from(
         &view,
+        full_detail(),
         150.0 + OCCLUDER_FAR_MARGIN,
         1000.0,
         [chunk(0, &ridge, 0)].into_iter(),

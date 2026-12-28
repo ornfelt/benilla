@@ -29,6 +29,7 @@ use benilla_assets::{m2_url, wmo_url};
 
 mod collider;
 mod furnish;
+mod lod;
 pub mod merge;
 mod queries;
 mod residency;
@@ -41,6 +42,7 @@ use collider::{
     PendingColliders,
 };
 use furnish::{furnish_tile_cells, CELL_SPAN};
+pub use lod::TerrainLod;
 use merge::{flush_static_merge, StaticMerge};
 use spawn::prop_light::WmoDoodadInst;
 use spawn::spawn_loaded_placements;
@@ -148,6 +150,15 @@ impl TerrainStreamer {
         self.tiles
             .iter()
             .filter(|(_, t)| t.furnished)
+            .map(|(k, t)| (*k, &t.handle))
+    }
+
+    /// The tiles with any cell up, for the terrain levels: a cell standing beside an unfinished tile
+    /// still meets its edge.
+    fn rooted_tiles(&self) -> impl Iterator<Item = ((i32, i32), &Handle<AdtTile>)> {
+        self.tiles
+            .iter()
+            .filter(|(_, t)| t.entity.is_some())
             .map(|(k, t)| (*k, &t.handle))
     }
 
@@ -635,6 +646,7 @@ impl Plugin for TerrainPlugin {
         app.init_resource::<ViewFocus>()
             .init_resource::<WorldLoadProgress>()
             .init_resource::<TerrainStreamer>()
+            .init_resource::<TerrainLod>()
             .init_resource::<TerrainResidency>()
             .init_resource::<StreamActivity>()
             .init_resource::<Placements>()
@@ -656,6 +668,8 @@ impl Plugin for TerrainPlugin {
                     spawn_streamed_tiles,
                     attach_inner_colliders,
                     furnish_tile_cells,
+                    // By this frame's view, as the reference's chunk pass.
+                    lod::update_terrain_lod.after(crate::view::CameraPoseSet),
                     spawn_loaded_placements,
                     flush_hull_welds,
                     flush_static_merge,
@@ -706,6 +720,7 @@ impl Plugin for TerrainPlugin {
                 Update,
                 rescatter_clutter
                     .in_set(WorldStage::Stream)
+                    .after(lod::update_terrain_lod)
                     .before(publish_terrain_residency),
             )
             .add_systems(
