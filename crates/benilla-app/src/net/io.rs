@@ -1575,6 +1575,7 @@ pub(super) fn writer_loop(
                         w.cast_spell_at_source(spell_id, src)
                     }
                     ClientCommand::CancelAura { spell_id } => w.cancel_aura(spell_id),
+                    ClientCommand::CancelGrowthAura => w.cancel_growth_aura(),
                     ClientCommand::SetActionButton { button, packed } => {
                         w.set_action_button(button, packed)
                     }

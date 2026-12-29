@@ -491,6 +491,7 @@ pub const CMSG_FAR_SIGHT: u16 = 0x027A; // 634
 pub const SMSG_CLEAR_FAR_SIGHT_IMMEDIATE: u16 = 0x020D; // 525
 /// Stop auto-repeat: empty body, sent from the local cancel (`0x6ea080`), so on every cancel.
 pub const CMSG_CANCEL_AUTO_REPEAT_SPELL: u16 = 0x026D; // 621
+pub const CMSG_CANCEL_GROWTH_AURA: u16 = 0x029B; // 667
 
 // Keepalive: the 1.12 client pings every 30 s (`0x537ff0`) with `u32 sequence`, `u32 lastRtt`,
 // and the pong echoes the sequence. vmangos kicks after more than 2 pings under 27 s apart.
