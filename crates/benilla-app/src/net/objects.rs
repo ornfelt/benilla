@@ -4,6 +4,7 @@
 //! components by the time the next block reads them. An `SMSG_UPDATE_OBJECT`'s blocks and its
 //! passes are [`update`]'s.
 use benilla_assets::coords::bevy_to_wow;
+use benilla_collision::transport_facing::setfacing_to_world;
 use benilla_protocol::{
     EntityKind, MonsterMoveFacing, MoveSpeeds, ObjectFields, SpeedKind, SplineMode,
 };
@@ -1604,7 +1605,7 @@ fn tear_down(mut ent: EntityWorldMut, at: crate::lanes::Stamp, freed: bool) {
 
 /// `SMSG_MONSTER_MOVE` or `SMSG_MONSTER_MOVE_TRANSPORT`: settles transport membership, then
 /// attaches the spline, or clears it and turns the unit to the facing at once. With a
-/// `transport`, `start`, the path and an `Angle` facing are deck-local and the unit rides as a
+/// `transport`, `start` and the path are deck-local and the unit rides as a
 /// [`TransportRider`]; without one, a riding unit leaves the deck, as vmangos drops it
 /// (`MoveSplineInit.cpp:156-159`).
 fn monster_move(
@@ -1674,28 +1675,24 @@ fn monster_move(
                 .map(|t| bevy_to_wow(t.translation))
         };
         // Transport membership, settled before any pose is read and whether or not the path was
-        // refused: the root gate refuses only the path. An `Angle` facing is deck-local
-        // (`MoveSplineInit.cpp:87`); a `Spot` or `Target` is not converted server-side, so it is
-        // rebased by the deck's yaw.
-        let deck_yaw = |t: u64| {
-            index
-                .0
-                .get(&t)
-                .and_then(|&te| transforms.get(te).ok())
-                .map(|tf| tf.rotation.to_euler(EulerRot::YXZ).0)
-        };
+        // refused: the root gate refuses only the path.
         // The unit's own position anchors the bearing (`0x6020a5`, `0x602ec1`, its world
         // `GetPosition`), not the wire's `start`.
         let world_pos = transforms.get(e).ok().map(|tf| bevy_to_wow(tf.translation));
         if let Some(t) = transport {
-            let local_facing = match face_now {
-                MonsterMoveFacing::None => None,
-                MonsterMoveFacing::Angle(a) => Some(a),
-                other => world_pos
-                    .and_then(|p| resolve_facing(other, p, target_pos))
-                    .zip(deck_yaw(t))
-                    .map(|(world, yaw)| world - yaw),
-            };
+            // A `Spot` is deck-local, carried to the world (`0x602096` → `0x7c4930`); the world
+            // facing, an `Angle` as sent, is then stored less the deck's (`0x7c6eb0`).
+            let deck = index.0.get(&t).and_then(|&te| transforms.get(te).ok());
+            let local_facing = deck.zip(world_pos).and_then(|(deck, p)| {
+                let face_now = match face_now {
+                    MonsterMoveFacing::Spot(spot) => MonsterMoveFacing::Spot(bevy_to_wow(
+                        crate::transport::on_deck(deck, spot, 0.0).0,
+                    )),
+                    other => other,
+                };
+                let yaw = deck.rotation.to_euler(EulerRot::YXZ).0;
+                resolve_facing(face_now, p, target_pos).map(|world| setfacing_to_world(yaw, world))
+            });
             match riders.get_mut(e) {
                 Ok(mut rider) => {
                     rider.transport_guid = t;
@@ -3848,10 +3845,94 @@ mod tests {
             assert_eq!(w.entity(e).get::<Spline>().expect("a path").deck, None);
         }
 
+        /// With no path on a transport the facing is stored deck-local: an `Angle` is a world facing
+        /// less the deck's (`0x60206d` → `0x6198e0` → `0x7c6eb0`), a `Spot` a deck-local point
+        /// carried to the world (`0x602096` → `0x7c4930`) before the unit heads to it, and a
+        /// `Target` stands in the world already. A deck not streamed leaves the facing as it was.
+        #[test]
+        fn with_no_path_on_a_deck_the_facing_converts_from_the_reference_frames() {
+            use std::f32::consts::{FRAC_PI_2, PI, TAU};
+            const BOAT: u64 = 0x2000_0000_0000_0007;
+            const MARK: u64 = 0xF130_0000_0000_0099;
+            const KEPT: f32 = 0.25;
+            // The deck stands at (100, 200, 30), turned a quarter left: its +x is the world's +y.
+            // The unit stands at deck-local (2, 0, 0), the world's (100, 202, 30), and the mark at
+            // the world's (110, 202, 30).
+            let run = |facing: MonsterMoveFacing, streamed: bool, riding: bool| {
+                let mut w = World::new();
+                let e = standing_unit(&mut w);
+                *w.get_mut::<Transform>(e).unwrap() =
+                    Transform::from_translation(benilla_assets::coords::wow_to_bevy([
+                        100.0, 202.0, 30.0,
+                    ]));
+                if riding {
+                    w.entity_mut(e).insert(crate::transport::TransportRider {
+                        transport_guid: BOAT,
+                        local_pos: [2.0, 0.0, 0.0],
+                        local_orientation: KEPT,
+                    });
+                }
+                let boat = w
+                    .spawn(
+                        Transform::from_translation(benilla_assets::coords::wow_to_bevy([
+                            100.0, 200.0, 30.0,
+                        ]))
+                        .with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+                    )
+                    .id();
+                let mark = w
+                    .spawn(Transform::from_translation(
+                        benilla_assets::coords::wow_to_bevy([110.0, 202.0, 30.0]),
+                    ))
+                    .id();
+                let mut index = w.resource_mut::<GuidIndex>();
+                index.0.insert(MARK, mark);
+                if streamed {
+                    index.0.insert(BOAT, boat);
+                }
+                arrive_on(&mut w, Some(BOAT), [2.0, 0.0, 0.0], facing, 0, false);
+                w.get::<crate::transport::TransportRider>(e)
+                    .expect("rides the deck")
+                    .local_orientation
+            };
+            for (facing, want) in [
+                (MonsterMoveFacing::Angle(2.0), 2.0 - FRAC_PI_2),
+                (MonsterMoveFacing::Angle(0.5), 0.5 - FRAC_PI_2 + TAU),
+                // Ahead of the unit on the deck, to its left, and behind it.
+                (MonsterMoveFacing::Spot([12.0, 0.0, 0.0]), 0.0),
+                (MonsterMoveFacing::Spot([2.0, 5.0, 0.0]), FRAC_PI_2),
+                (MonsterMoveFacing::Spot([-8.0, 0.0, 0.0]), PI),
+                (MonsterMoveFacing::Target(MARK), 1.5 * PI),
+            ] {
+                for riding in [true, false] {
+                    let got = run(facing, true, riding);
+                    let off = (got - want + PI).rem_euclid(TAU) - PI;
+                    assert!(
+                        off.abs() < 1e-4,
+                        "{facing:?}, riding {riding}: {got} != {want}"
+                    );
+                }
+                assert_eq!(run(facing, false, true), KEPT, "{facing:?}, no deck");
+            }
+            assert_eq!(run(MonsterMoveFacing::None, true, true), KEPT);
+        }
+
         /// Runs one `monster_move` of `facing` at `start` on `e` (guid `MOB`); `duration_ms` 0
         /// installs no path.
         fn arrive(
             w: &mut World,
+            start: [f32; 3],
+            facing: MonsterMoveFacing,
+            duration_ms: u32,
+            smooth: bool,
+        ) {
+            arrive_on(w, None, start, facing, duration_ms, smooth);
+        }
+
+        /// [`arrive`] with the packet's `transport`.
+        fn arrive_on(
+            w: &mut World,
+            transport: Option<u64>,
             start: [f32; 3],
             facing: MonsterMoveFacing,
             duration_ms: u32,
@@ -3865,7 +3946,7 @@ mod tests {
                       mut remote: Query<&mut RemoteMotion>| {
                     monster_move(
                         MOB,
-                        None,
+                        transport,
                         start,
                         9,
                         vec![start, [start[0] + 10.0, start[1], start[2]]],

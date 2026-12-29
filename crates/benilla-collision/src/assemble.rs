@@ -56,6 +56,8 @@ const SKIN: f32 = f32::from_bits(0x3ab6_0b61);
 /// Flags: falling, swimming, 0x800, the steep-support bit.
 const FALLING: u32 = 0x2000;
 const FREE_MOVE: u32 = 0x0020_0800;
+/// Falling with 0x40000000, hover.
+const HOVERING_FALL: u32 = FALLING | 0x4000_0000;
 
 /// The world query `QueryWorldTriangles` (`0x6721b0`) as the layer calls it.
 pub trait World {
@@ -181,12 +183,15 @@ fn row_record(row: [f32; 2]) -> Option<usize> {
     (row[0].to_bits() != 0).then(|| row[0].to_bits() as usize - 1)
 }
 
-/// The sweep `0x632ba0` from `pos` along `dir` for `dist` over `facets`, with `cache` as the
-/// gather's cached box.
+/// The sweep `0x632ba0` of a mover at `pos` along `dir` for `dist` over `facets`, with `cache` as
+/// the gather's cached box. `start` is the start passed to it, which only the carrier push does
+/// (`0x6345c3`); every resolver's sweep passes none and starts at the mover's own `+0x10`.
+#[allow(clippy::too_many_arguments)]
 fn sweep(
     body: &Body,
     flags: u32,
     pos: &[f32; 3],
+    start: Option<&[f32; 3]>,
     dir: &[f32; 3],
     dist: f32,
     facets: &[HitRecord],
@@ -212,6 +217,7 @@ fn sweep(
         dir,
         dist,
         &mask,
+        start,
         facets,
         cache,
         &PRISM_FACE_TABLE,
@@ -228,15 +234,16 @@ fn sweep(
 
 /// `CMovement::ResolveDisplacement` (`0x634040`): resolves the displacement `disp` (WoW axes) over
 /// `ms` against `world` in substeps, writing the body's fields; `fall_drop(st, ms)` is the drop
-/// still due over the next `ms` of the fall (`0x7c6140(+0x78 + ms)`). `facets` is the reused list
-/// buffer; it ends holding the last substep's list, which the ground normal refresh reads.
+/// still due over the next `ms` of the fall (`0x7c6140(+0x78 + ms)`), unrounded. `facets` is the
+/// reused list buffer; it ends holding the last substep's list, which the ground normal refresh
+/// reads.
 pub fn resolve(
     body: &mut Body,
     disp: [f32; 3],
     ms: i32,
     facets: &mut Vec<HitRecord>,
     world: &mut impl World,
-    fall_drop: impl Fn(&IntegState, i32) -> f32,
+    fall_drop: impl Fn(&IntegState, i32) -> f64,
 ) -> Resolution {
     let mut out = Resolution::default();
     if ms == 0 || body.st.flags & 0x200f == 0 {
@@ -333,7 +340,8 @@ pub fn resolve(
             let facets_ref: &[HitRecord] = facets;
             let misses = &mut out.cache_misses;
             let mut dir = unit;
-            transport_mode_resolve(
+            let mut anchors = false;
+            let a = transport_mode_resolve(
                 &mut body.st.pos,
                 flags,
                 None,
@@ -345,6 +353,7 @@ pub fn resolve(
                 remaining,
                 substep_dist,
                 &mut dir,
+                &mut anchors,
                 |pos, d, dist, liquid| {
                     if liquid {
                         return TransportSweep {
@@ -355,7 +364,7 @@ pub fn resolve(
                         };
                     }
                     let (ok, idx, t, _, _) = sweep(
-                        &snapshot, flags, pos, d, dist, facets_ref, &mut cache, misses,
+                        &snapshot, flags, pos, None, d, dist, facets_ref, &mut cache, misses,
                     );
                     TransportSweep {
                         contact: ok,
@@ -364,22 +373,20 @@ pub fn resolve(
                         hit_normal: facets_ref.get(idx as usize).map_or([0.0; 3], |h| h.normal),
                     }
                 },
-            )
+            );
+            if anchors {
+                reanchor(body); // `0x634942`
+            }
+            a
         } else if flags & FALLING != 0 {
             let snapshot = *body;
             let facets_ref: &[HitRecord] = facets;
             let misses = &mut out.cache_misses;
-            // The facet the last sweep met: on a landing, the floor the fall ended on, whose
-            // owner is the ground (a transport's deck boards the mover, `0x6173b0`).
-            let last_hit = std::cell::Cell::new(None::<usize>);
             let fall_sweep = |pos: &[f32; 3], dir: &[f32; 3], dist: f32| -> SubstepSweep {
                 let (ok, idx, t, count, manifold) = sweep(
-                    &snapshot, flags, pos, dir, dist, facets_ref, &mut cache, misses,
+                    &snapshot, flags, pos, None, dir, dist, facets_ref, &mut cache, misses,
                 );
                 let hit = facets_ref.get(idx as usize).copied().unwrap_or_default();
-                if ok && (idx as usize) < facets_ref.len() {
-                    last_hit.set(Some(idx as usize));
-                }
                 let row = if (idx as usize) < facets_ref.len() {
                     owner_row(idx as usize)
                 } else {
@@ -398,8 +405,8 @@ pub fn resolve(
                     row,
                 }
             };
-            // A nonzero `0x61ab20` returns at once (`0x635a84`), past everything after it, the
-            // closing re-anchor (`0x635ae8`) included; the deferred direction presses it applies
+            // A nonzero `0x61ab20` would return at once (`0x635a84`), past the closing re-anchor
+            // (`0x635ae8`); the seam leaves it 0, because the deferred direction presses it applies
             // are the caller's held keys, [`Body::walk`].
             let mut seam = IntegSeam::default();
             let a = fall_mode_resolve(
@@ -425,9 +432,14 @@ pub fn resolve(
                 reanchor(body);
                 body.st.f84 = walk_speed(body);
             }
+            if seam.update_anchors {
+                reanchor(body); // `0x635ae8`
+            }
             if body.st.flags & FALLING == 0 {
                 out.landed = true;
-                out.ground_record = last_hit.get();
+                // The floor the fall ended on, whose owner is the ground (a transport's deck
+                // boards the mover, `0x6173b0`); a fall a stall ended has none.
+                out.ground_record = seam.landed_on.map(|i| i as usize);
             }
             a
         } else {
@@ -443,6 +455,7 @@ pub fn resolve(
                     &snapshot,
                     flags,
                     pos,
+                    None,
                     dir,
                     dist,
                     facets_ref,
@@ -472,6 +485,7 @@ pub fn resolve(
                             &snapshot,
                             sweep_flags,
                             p,
+                            None,
                             d,
                             dist,
                             facets_ref,
@@ -525,8 +539,9 @@ pub fn resolve(
                 fall_land,
             );
             out.cache_misses += misses.get();
-            // `seam.begin_move`, the walk's re-anchor (`0x7c5cd0`), has nothing to move here: the
-            // caller hands each step's displacement from the position, not from an anchor.
+            if seam.begin_move {
+                reanchor(body); // `0x636f57`
+            }
             if let Some(row) = seam.set_facing {
                 out.ground_record = row_record(row);
             }
@@ -607,12 +622,17 @@ pub fn sweep_body(
         p[1].max(end[1]) + r + SKIN,
         p[2].max(end[2]) + h + SKIN,
     ];
+    // A falling hoverer's volume is lowered by its drop, up to a yard (`0x632c86`).
+    let mut low = min;
+    if body.st.flags & HOVERING_FALL == HOVERING_FALL {
+        low[2] -= 1.0;
+    }
     let mut facets = Vec::new();
-    if !world.query((min, max), min, max, &mut facets) {
+    if !world.query((min, max), low, max, &mut facets) {
         return None;
     }
     let mut cache = TraceWorld {
-        cache_box: Aabb { min, max },
+        cache_box: Aabb { min: low, max },
         solid: Vec::new(),
         liquid: Vec::new(),
         trace_ok: true,
@@ -622,6 +642,7 @@ pub fn sweep_body(
         body,
         body.st.flags,
         &p,
+        Some(&p),
         &dir,
         dist,
         &facets,

@@ -196,6 +196,8 @@ pub(crate) struct SceneGates<'w, 's> {
     view: Res<'w, crate::view::ViewDistance>,
     exterior_windows: Res<'w, crate::wmo_portal::ExteriorWindows>,
     camera_claim: Res<'w, crate::wmo_portal::CameraInteriorClaim>,
+    /// Absent in an app that builds none, which hides nothing.
+    horizon: Option<Res<'w, crate::horizon::Horizon>>,
     portals: Query<'w, 's, &'static crate::wmo_portal::WmoPortalInstance>,
     /// Buildings streamed in this frame, which can change a room admit.
     new_portals: Query<'w, 's, (), Changed<crate::wmo_portal::WmoPortalInstance>>,
@@ -207,6 +209,7 @@ impl SceneGates<'_, '_> {
         self.view.is_changed()
             || self.exterior_windows.is_changed()
             || self.camera_claim.is_changed()
+            || self.horizon.as_ref().is_some_and(|h| h.is_changed())
             || !self.new_portals.is_empty()
     }
 
@@ -221,6 +224,21 @@ impl SceneGates<'_, '_> {
             crate::exterior_cull::ExteriorGate::build(&self.exterior_windows, cam),
             self.camera_claim.0.map(|c| c.room.instance),
         )
+    }
+
+    /// The exterior term: inside a window that shows the outside, and not behind the terrain
+    /// horizon.
+    pub(crate) fn exterior_admits(
+        &self,
+        fade: &EmitterFade,
+        gate: &crate::exterior_cull::ExteriorGate,
+        camera_instance: Option<Entity>,
+    ) -> bool {
+        fade.exterior_admitted(gate, camera_instance)
+            && !self
+                .horizon
+                .as_ref()
+                .is_some_and(|h| fade.behind_horizon(h, camera_instance))
     }
 
     /// The room term: does the emitter's live placement admit its room?
@@ -523,7 +541,7 @@ pub(super) fn simulate_particles(
                     false,
                 ),
                 // From inside a WMO, a doodad outside is not in the worklist.
-                f.exterior_admitted(&exterior_gate, camera_instance),
+                gates.exterior_admits(f, &exterior_gate, camera_instance),
                 // The window admits a whole building, not the sealed room the prop stands in.
                 gates.room_admits(f),
             );
@@ -689,8 +707,11 @@ pub(super) fn simulate_particles(
         }
         // The model's render alpha (`emitter+0x1a8 = Model+0x19c`, `0x718960` at `0x719073`): an
         // entity cloud's composed model alpha, or a placed doodad's distance fade.
-        *alpha = alpha_src.map_or(1.0, |e| owner_mul.alpha(e))
-            * fade.as_ref().map_or(1.0, |f| f.distance_alpha(cam_pos));
+        *alpha = cloud_alpha(
+            *alpha,
+            alpha_src.map(|e| owner_mul.alpha(e)),
+            fade.as_ref().map_or(1.0, |f| f.distance_alpha(cam_pos)),
+        );
         // The model's live translation, or the last known while the pool drains.
         match *anchor {
             Some(a) => {
@@ -1106,6 +1127,17 @@ pub(super) fn simulate_particles(
     }
 }
 
+/// A cloud's render alpha this frame: its model's (`source`, `None` for a cloud with no model)
+/// times its distance fade. A cloud draining after its model went (`Some(None)`) keeps `last`: the
+/// emitter's copy is written from the model alone (`0x719073`), so with no model nothing writes it.
+fn cloud_alpha(last: f32, source: Option<Option<f32>>, distance: f32) -> f32 {
+    match source {
+        None => distance,
+        Some(Some(model)) => model * distance,
+        Some(None) => last,
+    }
+}
+
 /// The two per-model multipliers a cloud takes from its owner: render alpha and committed light.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct OwnerMultipliers<'w, 's> {
@@ -1116,9 +1148,9 @@ pub(crate) struct OwnerMultipliers<'w, 's> {
 }
 
 impl OwnerMultipliers<'_, '_> {
-    /// `instance`'s composed render alpha.
-    fn alpha(&self, instance: Entity) -> f32 {
-        self.alphas.get(instance)
+    /// `instance`'s composed render alpha, `None` once it is despawned.
+    fn alpha(&self, instance: Entity) -> Option<f32> {
+        self.alphas.of_live(instance)
     }
 
     /// The committed light of the node this emitter registered under, if it has one.
@@ -1153,9 +1185,9 @@ fn fold_committed_light(
 #[cfg(test)]
 mod tests {
     use super::{
-        birth_age, booth_frozen, fold_committed_light, follow_fraction, inherit_trigger,
-        integrate_particle, is_above, scene_frozen, ChildEmitter, EffectLighting, EffectVertex,
-        Particle, StepEnv, Vec3,
+        birth_age, booth_frozen, cloud_alpha, fold_committed_light, follow_fraction,
+        inherit_trigger, integrate_particle, is_above, scene_frozen, ChildEmitter, EffectLighting,
+        EffectVertex, Particle, StepEnv, Vec3,
     };
     use bevy::prelude::{Quat, Transform};
 
@@ -1490,6 +1522,24 @@ mod tests {
             p.pos,
             Vec3::X * 0.5,
             "second integrate: the shared delta applies"
+        );
+    }
+
+    /// A first-person body's effects are hidden with it; its cold breath ended with a second of
+    /// vapour still in the air, and that drained at full alpha in front of the eye.
+    #[test]
+    fn a_cloud_draining_past_its_model_keeps_the_models_last_alpha() {
+        assert_eq!(
+            cloud_alpha(1.0, Some(Some(0.0)), 1.0),
+            0.0,
+            "hidden with it"
+        );
+        assert_eq!(cloud_alpha(0.0, Some(None), 1.0), 0.0, "and after it");
+        assert_eq!(cloud_alpha(0.4, Some(None), 1.0), 0.4);
+        assert_eq!(
+            cloud_alpha(0.0, None, 0.5),
+            0.5,
+            "no model: the distance fade"
         );
     }
 

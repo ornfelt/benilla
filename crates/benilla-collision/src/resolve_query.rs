@@ -99,7 +99,7 @@ pub fn swept_world_query(
     flags: u32,
     guid_zero: bool,
     substep_dist: f32,
-    fall_dist: f32,
+    fall_dist: f64,
     coll_height: f32,
     dir: &mut [f32; 3],
     trace_hit: bool,
@@ -140,7 +140,8 @@ pub fn swept_world_query(
     let water = flags & WATER != 0;
 
     if falling {
-        sweep[2] = (f(sweep[2]) - f(fall_dist)) as f32;
+        // `0x633a42` subtracts the drop `0x7c6140` leaves on the x87 stack, unrounded.
+        sweep[2] = (f(sweep[2]) - fall_dist) as f32;
     }
 
     if falling {

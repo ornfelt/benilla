@@ -641,14 +641,15 @@ pub(crate) fn reference_fall_speed(st: &benilla_collision::resolve_integrator::I
     benilla_collision::gravity_fall::gravity_over_falltime(&reference_cm(st, st.f78 as u32))
 }
 
-/// `0x7c6140(+0x78 + ms)`: the drop the reference body's fall still has to make over `ms`.
-fn reference_fall_drop(st: &benilla_collision::resolve_integrator::IntegState, ms: i32) -> f32 {
+/// `0x7c6140(+0x78 + ms)`: the drop the reference body's fall still has to make over `ms`, as the
+/// x87 stack returns it, unrounded.
+fn reference_fall_drop(st: &benilla_collision::resolve_integrator::IntegState, ms: i32) -> f64 {
     let t = st.f78.wrapping_add(ms) as u32;
     benilla_collision::gravity_fall::fall_displacement_ms_transport(
         &reference_cm(st, t),
         t,
         st.pos[2],
-    ) as f32
+    )
 }
 
 /// The class word `0x6315f0` gives the player's mover ([`class_word`]).

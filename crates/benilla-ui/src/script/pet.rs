@@ -105,7 +105,7 @@ pub(crate) struct StoredPetAction {
 /// The pet stat block: the four hunter stat bindings and `HasPetUI`'s second return
 /// (`0x4be670`), plus the family icon and diet. The stats share one hunter-pet gate
 /// (`0x6116e0`) and fail their own ways: loyalty to nil, the pairs to `(0, 0)`, happiness to
-/// `(nil, 100.0, 0.0)`. The diet shares the stats' gate.
+/// `(nil, 100.0, 0.0)`. The icon and the diet share the stats' gate.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PetStats {
     /// `HasPetUI`'s second return; false makes every gated binding answer its failure form.
@@ -123,8 +123,7 @@ pub struct PetStats {
     /// `GetPetExperience`: `(currXP, nextXP)`.
     pub experience: (u32, u32),
     /// `GetPetIcon()`: the family row's `CreatureFamily.dbc` icon, `None` on the family word's
-    /// misses. Ungated like the family word; whether the reference gates it (`0x4beb10`) is
-    /// untraced, and no warlock reaches its stock callers (`PetStable.lua:51`, `161-162`).
+    /// misses or a failed hunter gate (`0x4beb3d`), which the app applies.
     pub icon: Option<String>,
     /// `GetPetFoodTypes()`: the diet names the family's food mask selects, in record order
     /// (`0x4bea10`: bit `1 << (id - 1)` of `CreatureFamily` column 7, names from `ItemPetFood`).

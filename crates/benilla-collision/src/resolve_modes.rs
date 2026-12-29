@@ -26,6 +26,7 @@ const SUPPORT_UP: f32 = f32::from_bits(0x3f80_0000);
 
 /// `CMovement::ResolveFall` (`0x635b00`, `systems/collision/walking.md#fall-step`): moves a falling
 /// mover along its fall curve for ms, freely or through 0x635600, and returns the ms consumed.
+/// `fall_dist` is the drop `CMovement::GetFallDrop` (`0x7c6140`) leaves on the x87 stack, unrounded.
 pub fn fall_mode_resolve<F>(
     st: &mut IntegState,
     support_pt: &mut [f32; 3],
@@ -37,7 +38,7 @@ pub fn fall_mode_resolve<F>(
     dt_ms: i32,
     substep_dist: f32,
     dir: &[f32; 3],
-    fall_dist: f32,
+    fall_dist: f64,
     obj_pred: bool,
     seam: &mut IntegSeam,
     sweep_fn: F,
@@ -55,9 +56,9 @@ where
 
     let dx = (f(substep_dist) * f(dir[0])) as f32;
     let dy = (f(substep_dist) * f(dir[1])) as f32;
-    let neg_fd = -f(fall_dist);
+    // `0x635b51` stores −D rounded and `0x635b54` multiplies the unrounded −D by that copy.
+    let neg_fd = -fall_dist;
     let neg_fd_f32 = neg_fd as f32;
-
     let fd_sq = neg_fd * f(neg_fd_f32);
     let mag = ((fd_sq + f(dy) * f(dy)) + f(dx) * f(dx)).sqrt();
 
@@ -110,7 +111,8 @@ pub struct TransportSweep {
 
 /// `CMovement::ResolveFreeMove` (`0x634640`, `systems/collision/resolve.md#free-move-resolver`):
 /// moves a swimmer, flag-0x800 mover or flying spline along a direction, sliding on the world and
-/// the flipped liquid list.
+/// the flipped liquid list. `update_anchors` is set when it ends through
+/// `CMovement::UpdateAnchors(0)` (`0x7c5cd0`, from `0x634942`), which is the caller's.
 pub fn transport_mode_resolve<F>(
     pos: &mut [f32; 3],
     this_flags: u32,
@@ -123,6 +125,7 @@ pub fn transport_mode_resolve<F>(
     budget: i32,
     substep_dist: f32,
     dir: &mut [f32; 3],
+    update_anchors: &mut bool,
     mut sweep_fn: F,
 ) -> u32
 where
@@ -148,6 +151,7 @@ where
 
     let mut consumed: f32 = 0.0;
     let mut iter_counter: i32 = 0;
+    let mut slid = false;
     let mut sweep24: i32 = 0;
     let mut cur_dist = substep_dist;
     let mut sweep_len = substep_dist;
@@ -194,6 +198,7 @@ where
                 pos[0] = ((f(dir[0]) * f(out_t)) + f(pos[0])) as f32;
                 pos[1] = ((f(dir[1]) * f(out_t)) + f(pos[1])) as f32;
                 pos[2] = (f(dzt) + f(pos[2])) as f32;
+                *update_anchors = slid;
                 return budget as u32;
             }
         }
@@ -213,14 +218,18 @@ where
         } else {
             iter_counter += 1;
             if iter_counter > 5 {
+                *update_anchors = true;
                 return budget as u32;
             }
         }
 
-        if f(budget_f) - f(consumed) < f(ONE) {
+        let left = f(budget_f) - f(consumed);
+        if left < f(ONE) {
+            *update_anchors = slid || !(left.abs() < f(NZ_GATE));
             return budget as u32;
         }
 
+        slid = true;
         let reflect = reflect_velocity(&hit_normal, dir, cur_dist);
         let dxr = f(dir[0]) * f(cur_dist);
         let dyr = f(dir[1]) * f(cur_dist);
@@ -234,6 +243,7 @@ where
         cur_dist = len;
 
         if f(len).abs() < f(NZ_GATE) {
+            *update_anchors = true;
             return budget as u32;
         }
         let inv = f(ONE) / f(len);

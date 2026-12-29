@@ -427,7 +427,8 @@ impl EmitterFade {
     ///    admits a never-fading owner (a brazier) at any distance,
     /// 3. `lateral_in_frustum`, the side and near planes,
     /// 4. `exterior_admitted`: the reference links a doodad into the worklist through the
-    ///    per-window populate walk (`0x683700`), and an unlinked one emits nothing,
+    ///    per-window populate walk (`0x683700`), and an unlinked one, outside every window or
+    ///    behind the terrain horizon, emits nothing ([`sim::SceneGates::exterior_admits`]),
     /// 5. `room_admitted`, the portal PVS of the owner's room ([`Self::room_admitted`]).
     pub fn in_draw_set(
         &self,
@@ -452,8 +453,8 @@ impl EmitterFade {
         crate::wmo_portal::room_admits(self.room.as_ref(), instance)
     }
 
-    /// Term 4, given the frame's gate and the placement the camera is inside.
-    pub fn exterior_admitted(
+    /// Term 4's windows, given the frame's gate and the placement the camera is inside.
+    fn exterior_admitted(
         &self,
         gate: &crate::exterior_cull::ExteriorGate,
         camera_instance: Option<Entity>,
@@ -462,6 +463,23 @@ impl EmitterFade {
             return true; // a prop of the building the camera stands in is not exterior to it
         }
         gate.admits_sphere(self.center, self.radius)
+    }
+
+    /// Term 4's horizon, the verdict the owner's meshes take: a building's prop in its building's
+    /// band (`0x6839cc`), any other doodad in its own (`0x6837d5`), and nothing in the building the
+    /// camera stands in.
+    fn behind_horizon(
+        &self,
+        horizon: &crate::horizon::Horizon,
+        camera_instance: Option<Entity>,
+    ) -> bool {
+        if !horizon.enforced() || (self.instance.is_some() && self.instance == camera_instance) {
+            return false;
+        }
+        match &self.room {
+            Some(room) => horizon.hides_sphere_in(room.instance, self.center, self.radius),
+            None => horizon.hides_sphere(self.center, self.radius),
+        }
     }
 }
 
@@ -704,7 +722,9 @@ impl Plugin for ParticlePlugin {
                     .after(crate::billboard::billboard_joint_palette)
                     .after(crate::rig_anim::finalize_rig_worlds)
                     // And after card facing: an item's emitter can ride a meshless billboard card.
-                    .after(crate::billboard::face_billboards),
+                    .after(crate::billboard::face_billboards)
+                    // The draw-set gate reads this frame's horizon.
+                    .after(crate::horizon::HorizonSet),
             )
             // Re-arm the write-order tripwire (`buffer::EffectQuads::cleared_this_frame`).
             .add_systems(Last, buffer::clear_effect_frame_flag);
@@ -908,6 +928,61 @@ pub(crate) mod tests {
         }
         // With no instance on either side, `None == None` is not the camera's own building.
         assert!(!fade(None).exterior_admitted(&sealed, None));
+    }
+
+    /// An owner the terrain horizon hides has no emitters to tick (`0x6837d5`, `0x6839cc`): an
+    /// outdoor doodad by its own band, a building's prop by its building's, and none in the
+    /// building the camera stands in.
+    #[test]
+    fn a_doodad_behind_the_horizon_emits_nothing() {
+        use crate::exterior_cull::ExteriorGate;
+        use crate::wmo_portal::WmoGroupVis;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut w = World::new();
+        let (clear, hidden) = (w.spawn_empty().id(), w.spawn_empty().id());
+        w.init_resource::<crate::view::ViewDistance>();
+        w.init_resource::<crate::wmo_portal::ExteriorWindows>();
+        w.init_resource::<crate::wmo_portal::CameraInteriorClaim>();
+        // A ridge from band 5 (150 yd) on: the clear building starts nearer and stands above it.
+        w.insert_resource(
+            crate::horizon::Horizon::ridge(Vec3::ZERO, Vec3::NEG_Z, 0.1, 5)
+                .with_building(
+                    clear,
+                    Vec3::new(-20.0, -60.0, -400.0),
+                    Vec3::new(20.0, 30.0, -100.0),
+                )
+                .with_building(
+                    hidden,
+                    Vec3::new(-20.0, -60.0, -400.0),
+                    Vec3::new(20.0, 0.0, -300.0),
+                ),
+        );
+        let fade = |y: f32, building: Option<Entity>| EmitterFade {
+            radius: 2.0,
+            center: Vec3::new(0.0, y, -390.0),
+            instance: building,
+            room: building.map(|instance| WmoGroupVis {
+                instance,
+                groups: [0u16].as_slice().into(),
+            }),
+        };
+        let cases = [
+            (fade(-50.0, None), None, false),
+            (fade(80.0, None), None, true),
+            (fade(-50.0, Some(clear)), None, true),
+            (fade(-50.0, Some(hidden)), None, false),
+            (fade(-50.0, Some(hidden)), Some(hidden), true),
+        ];
+        w.run_system_once(move |gates: sim::SceneGates| {
+            for (i, (f, camera, admitted)) in cases.iter().enumerate() {
+                assert_eq!(
+                    gates.exterior_admits(f, &ExteriorGate::Open, *camera),
+                    *admitted,
+                    "case {i}"
+                );
+            }
+        })
+        .unwrap();
     }
 
     /// All four arms of the room gate, including the one that fails closed.

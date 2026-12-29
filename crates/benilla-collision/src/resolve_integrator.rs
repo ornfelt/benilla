@@ -3,13 +3,10 @@
 //! query are passed in.
 //!
 //! The callees run in place: `CMovement::RestartFallAtRest` (`0x633220`), the field stores of
-//! `CMovement::StartFalling2` (`0x7c61f0`), `CMovement::GetFallDrop` (`0x7c6140`) and the flag
-//! clear of `CMovement::StopFalling` (`0x7c6290`). `0x635f80` takes the direction the start's
-//! `CMovement::UpdateAnchors(0)` (`0x7c5cd0`) rebuilds as an argument. `IntegSeam` records the
-//! rest of a `StopFalling`. Not transcribed and not recorded: `0x635600`'s closing
-//! `UpdateAnchors(0)` (`0x635ae8`, which zeroes `+0x58`), `CMovement::SkipTime` (`0x615ae0`),
-//! `CMovement::ReportOpcode2ca` (`0x61a800`) and `CMovement::SetTransportFromSupport`
-//! (`0x6173b0`).
+//! `CMovement::StartFalling2` (`0x7c61f0`), `CMovement::GetFallDrop` (`0x7c6140`), the flag clear
+//! of `CMovement::StopFalling` (`0x7c6290`) and the `+0x58` store of `CMovement::UpdateAnchors(0)`
+//! (`0x7c5cd0`). `0x635f80` takes the direction the start's `UpdateAnchors(0)` rebuilds as an
+//! argument. `IntegSeam` records the calls whose effects lie outside `IntegState`.
 
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 #![allow(clippy::too_many_arguments)]
@@ -72,17 +69,31 @@ pub struct IntegState {
     pub vmax_swim: f32,
 }
 
-/// What `0x635600` reads from a callee that reaches outside `IntegState`, and what it leaves to the
-/// caller.
+/// What `0x635600` reads from a callee that reaches outside `IntegState`, and the calls it leaves to
+/// the caller, in the exe's order. A call of `0x635600` only sets what it reaches, so each takes a
+/// fresh one.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct IntegSeam {
     /// The result of `CMovement::ApplyLatchedDirections` (`0x61ab20`), read with the report set
     /// once the fall has ended.
     pub not_falling_ret: u32,
+    /// `CMovement::SkipTime` (`0x615ae0`, from `0x6359e7`): the milliseconds a failed sweep left
+    /// unresolved, taken off `+0x58` and `+0x78` in place.
+    pub skipped_ms: Option<i32>,
     /// `CMovement::StopFalling` (`0x7c6290`) ended the fall: the flags have lost 0x2000 and 0x4000
-    /// in place, and its `CMovement::UpdateAnchors(0)` (`0x7c5cd0`), then
+    /// and `+0x58` is 0 in place. The rest of its `CMovement::UpdateAnchors(0)` (`0x7c5cd0`), then
     /// `CMovement::UpdateCurrentSpeed(0)` (`0x7c5c20`), are the caller's.
     pub stop_falling: bool,
+    /// The index of the triangle the fall landed on. A stall that ends the fall lands on none.
+    pub landed_on: Option<u32>,
+    /// `CMovement::ReportOpcode2ca` (`0x61a800`, from `0x635a59`) after a head strike: its time.
+    pub head_strike_time: Option<i32>,
+    /// `CMovement::SetTransportFromSupport` (`0x6173b0`, from `0x635a6e`): the low and high dwords
+    /// of the nonzero GUID of the triangle landed on, with a bevel among the touching planes.
+    pub support_guid: Option<[u32; 2]>,
+    /// The closing `UpdateAnchors(0)` (`0x635ae8`) ran: `+0x58` is 0 in place, and the rest of it
+    /// is the caller's.
+    pub update_anchors: bool,
 }
 
 /// What a sweep `0x632ba0` gives back.
@@ -91,6 +102,7 @@ pub struct SubstepSweep {
     pub sweep: SweepOut,
     pub manifold: [Plane; MANIFOLD_PLANES],
     pub hit: HitRecord,
+    /// The bits of the low and high dwords of the triangle's GUID, from the array at `[0xc4e544]`.
     pub row: [f32; 2],
 }
 
@@ -140,6 +152,10 @@ where
     let mut strip_flag = false;
     let mut last_flag_b: i32 = 0;
     let mut last_ovb = [0.0f32; 2];
+    // The push and the GUID are cleared once (`0x635647`, `0x635656`): a step that touches nothing
+    // leaves the last push, which a NaN time carries into the next one.
+    let mut ova = [0.0f32; 2];
+    let mut ovb = [0.0f32; 2];
 
     let fin_source: FinSource;
     let mut do_landreset = false;
@@ -165,8 +181,6 @@ where
 
         let ss = sweep_fn(&st.pos, &dir, remaining);
 
-        let mut ova = [0.0f32; 2];
-        let mut ovb = [0.0f32; 2];
         let mut fa: i32 = 0;
         let mut fb: i32 = 0;
         let eax = walk_slide_substep(
@@ -234,12 +248,14 @@ where
             break;
         }
         if fa != 0 {
+            seam.landed_on = Some(ss.sweep.idx);
             do_abort = true;
             fin_source = FinSource::Consumed;
             break;
         }
 
-        if !(f(consumed) + f(EPS) < f(dt_s)) {
+        // A NaN time goes on (`0x6357af`).
+        if f(consumed) + f(EPS) >= f(dt_s) {
             fin_source = FinSource::Dts;
             break;
         }
@@ -328,6 +344,7 @@ where
         let dmg = ftol_round((f(dt_s) - f(consumed)) * f(THOUSAND));
         st.f58 = st.f58.wrapping_sub(dmg);
         st.f78 = st.f78.wrapping_sub(dmg);
+        seam.skipped_ms = Some(dmg);
     }
     // From `0x6359f5`, on a head strike.
     if do_landreset {
@@ -336,6 +353,7 @@ where
     // `CMovement::StopFalling` (`0x7c6290`, from `0x635a00`), which acts only while 0x2000 is set.
     if do_abort && st.flags & 0x2000 != 0 {
         st.flags &= 0xffff_9fff;
+        st.f58 = 0;
         seam.stop_falling = true;
     }
 
@@ -351,11 +369,13 @@ where
 
     if flag != 0 {
         if last_flag_b != 0 {
-            let _ = edi.wrapping_add(base_pos);
+            seam.head_strike_time = Some(edi.wrapping_add(base_pos));
         }
 
-        // A nonzero last push changes nothing on this path.
-        let _ = last_ovb;
+        let guid = last_ovb.map(f32::to_bits);
+        if guid[0] | guid[1] != 0 {
+            seam.support_guid = Some(guid);
+        }
 
         if st.flags & 0x2000 == 0 {
             if seam.not_falling_ret != 0 {
@@ -381,7 +401,11 @@ where
         }
     }
 
-    let _ = begin_move;
+    // `CMovement::UpdateAnchors(0)` (`0x635ae8`), once a step has left a remainder.
+    if begin_move {
+        st.f58 = 0;
+        seam.update_anchors = true;
+    }
     edi as u32
 }
 
@@ -449,7 +473,7 @@ where
     };
     let vvec = [st.f68, st.f6c, (-fall_drop(&cm, ebxu)) as f32];
 
-    // What a `StopFalling` in the loop leaves the caller, `0x7c5cd0(0)` and `0x7c5c20(0)`, writes
+    // What the loop leaves the caller, `0x7c5cd0(0)` and a `StopFalling`'s `0x7c5c20(0)`, writes
     // `+0x44` to `+0x74` and `+0x84`. `0x635f10` restores all of it but `+0x70` and `+0x74`: 1 and
     // 0 after a `StopFalling`, the start having cleared 0x200000 (`0x7c5933`), else as the start's
     // `0x7c5cd0` leaves them.

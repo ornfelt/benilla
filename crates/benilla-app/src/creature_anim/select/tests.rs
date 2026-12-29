@@ -773,24 +773,69 @@ fn strafe_body_offset_matches_the_client_sign_fold() {
 }
 
 #[test]
-fn strafe_flip_always_swings_around_the_front() {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    // The left-right flip is an exact 180° turn, where the absolute shortest arc ties; easing the
-    // aim-relative offset keeps it within ±90° through the front at any aim, the ±π seam included.
-    for aim in [0.0_f32, 1.3, PI - 0.01, -2.6] {
-        for (from, to) in [(-FRAC_PI_2, FRAC_PI_2), (FRAC_PI_2, -FRAC_PI_2)] {
-            // Converged exactly on the old pose, the tie.
-            let mut yaw = super::super::wrap_pi(aim + from);
-            for _ in 0..120 {
-                yaw = ease_strafe_yaw(yaw, aim, to, 1.0 / 60.0);
-                let off = super::super::wrap_pi(yaw - aim);
+fn a_strafe_flip_without_a_turn_swings_around_the_front() {
+    use std::f32::consts::FRAC_PI_2;
+    // A second on one side, then the flip, at aims all round the circle: the settled body rests
+    // short of its side at every frame rate, so the shortest arc is the front one.
+    for fps in [20u16, 25, 30, 40, 60, 144] {
+        let dt = 1.0 / f32::from(fps);
+        for i in 0..200u8 {
+            let aim = -3.1 + f32::from(i) * 0.031;
+            for side in [FRAC_PI_2, -FRAC_PI_2] {
+                let mut yaw = aim;
+                for _ in 0..fps {
+                    yaw = ease_strafe_yaw(yaw, aim, side, dt);
+                }
+                for _ in 0..fps {
+                    yaw = ease_strafe_yaw(yaw, aim, -side, dt);
+                    let off = super::super::wrap_pi(yaw - aim);
+                    assert!(
+                        off.abs() <= FRAC_PI_2 + 1e-4,
+                        "left the front arc: {fps} fps, aim {aim}, offset {off}"
+                    );
+                }
+                let end = super::super::wrap_pi(yaw - aim);
                 assert!(
-                    off.abs() <= FRAC_PI_2 + 1e-4,
-                    "left the front arc: aim {aim}, {from}→{to}, offset {off}"
+                    (end + side).abs() < 1e-2,
+                    "stuck: {fps} fps, aim {aim}, side {side}, offset {end}"
                 );
             }
-            let end = super::super::wrap_pi(yaw - aim);
-            assert!((end - to).abs() < 1e-2, "did not converge: {end} vs {to}");
+        }
+    }
+}
+
+#[test]
+fn a_strafe_flip_into_a_turn_keeps_the_body_on_its_old_side() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+    // The moonwalk: the step round the back is taken back to 90° every frame (`0x608183` to
+    // `0x608239`) while the aim turns toward the new side; turning the other way frees the body.
+    for fps in [25u16, 60, 144] {
+        let dt = 1.0 / f32::from(fps);
+        let turn = 60.0_f32.to_radians() * dt;
+        for start in [0.0_f32, 1.3, PI - 0.01, -2.6] {
+            for side in [FRAC_PI_2, -FRAC_PI_2] {
+                let toward_new = -turn.copysign(side);
+                let mut aim = start;
+                let mut yaw = super::super::wrap_pi(aim + side);
+                for _ in 0..2 * fps {
+                    aim = super::super::wrap_pi(aim + toward_new);
+                    yaw = ease_strafe_yaw(yaw, aim, -side, dt);
+                    let off = super::super::wrap_pi(yaw - aim);
+                    assert!(
+                        (off - side).abs() < 1e-4,
+                        "left its old side: {fps} fps, start {start}, side {side}, offset {off}"
+                    );
+                }
+                for _ in 0..5 {
+                    aim = super::super::wrap_pi(aim - toward_new);
+                    yaw = ease_strafe_yaw(yaw, aim, -side, dt);
+                }
+                for _ in 0..fps {
+                    yaw = ease_strafe_yaw(yaw, aim, -side, dt);
+                }
+                let off = super::super::wrap_pi(yaw - aim);
+                assert!((off + side).abs() < 1e-2, "still held: {fps} fps, {off}");
+            }
         }
     }
 }
