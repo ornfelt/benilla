@@ -321,6 +321,7 @@ pub(crate) struct VideoKnobs<'w> {
     msaa_formats: Res<'w, benilla_world::view::MsaaFormats>,
     tex_filter: ResMut<'w, benilla_assets::TexFilterSetting>,
     clutter: ResMut<'w, benilla_world::clutter::ClutterConfig>,
+    terrain_lod: ResMut<'w, benilla_world::terrain_stream::TerrainLod>,
     weather: ResMut<'w, benilla_world::weather::WeatherState>,
     particles: Option<ResMut<'w, benilla_world::particles::ParticleTuning>>,
     spell_effect_level: ResMut<'w, SpellEffectLevel>,
@@ -343,6 +344,7 @@ impl VideoKnobs<'_> {
             msaa_formats,
             tex_filter,
             clutter,
+            terrain_lod,
             weather,
             particles,
             spell_effect_level,
@@ -377,6 +379,8 @@ impl VideoKnobs<'_> {
             // The registry refuses a value outside the callback's range (`0x688d40`); the clamp only
             // keeps the knob in it.
             "farclip" => view.farclip = v.clamp(*FARCLIP_RANGE.start(), *FARCLIP_RANGE.end()),
+            "lod" => terrain_lod.on = ev.flag(),
+            "loddist" => terrain_lod.set_dist(v),
             // Clamped, where the reference refuses an out-of-range write and keeps the value
             // (`0x688d90` echoes "NearClip must be in range 0.01 - 0.33" and returns 0).
             "nearclip" => view.set_nearclip(v),

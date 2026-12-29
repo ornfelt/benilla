@@ -45,6 +45,7 @@ pub(super) type TwinParts<'w, 's> = Query<
         &'static mut MeshTag,
         &'static SkinnedTwin,
     ),
+    Without<crate::terrain_stream::TerrainCell>,
 >;
 
 /// The wake edge: allocate the slot, seed its rows from the pose buffer, then swap the parts, so
