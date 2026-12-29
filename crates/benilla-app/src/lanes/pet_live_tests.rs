@@ -22,9 +22,12 @@ const ME: u64 = 0x7;
 const PET: u64 = 0xF140_0000_0000_002A;
 const CLAW: u32 = 16_827;
 const GROWL: u32 = 2_649;
-/// `UNIT_FIELD_BYTES_0` (class in byte 1), `UNIT_FIELD_SUMMONEDBY`, `UNIT_FIELD_FLAGS`,
-/// `UNIT_FIELD_PETNUMBER` and `UNIT_FIELD_PETEXPERIENCE`, `_PETNEXTLEVELEXP`.
+/// `OBJECT_FIELD_ENTRY`, `UNIT_FIELD_BYTES_0` (class in byte 1), `UNIT_FIELD_SUMMON`,
+/// `UNIT_FIELD_SUMMONEDBY`, `UNIT_FIELD_FLAGS`, `UNIT_FIELD_PETNUMBER` and
+/// `UNIT_FIELD_PETEXPERIENCE`, `_PETNEXTLEVELEXP`.
+const ENTRY: u16 = 3;
 const BYTES_0: u16 = 36;
+const SUMMON: u16 = 8;
 const SUMMONEDBY: u16 = 12;
 const FLAGS: u16 = 46;
 const PETNUMBER: u16 = 139;
@@ -67,11 +70,16 @@ impl Client {
     /// Fields written into the pet's store, with no packet and no frame: the world as a packet's
     /// handler leaves it, which the VM's copies have not heard of.
     fn write_pet(&mut self, pairs: &[(u16, u32)]) {
+        self.write(PET, pairs);
+    }
+
+    /// [`Self::write_pet`] on the object `guid` names.
+    fn write(&mut self, guid: u64, pairs: &[(u16, u32)]) {
         let world = self.app.world_mut();
-        let entity = world.resource::<crate::net::GuidIndex>().0[&PET];
+        let entity = world.resource::<crate::net::GuidIndex>().0[&guid];
         world
             .get_mut::<crate::net::ObjectStore>(entity)
-            .expect("the pet's store")
+            .expect("the object's store")
             .0
             .merge(ObjectFields::from_pairs(pairs));
     }
@@ -148,7 +156,15 @@ fn client() -> Client {
     bar.bar[1] = PetActionEntry::from(STAY);
     bar.bar[2] = PetActionEntry::from(ATTACK);
     c.frame(vec![
-        vec![created(ME, EntityKind::Player, &[(BYTES_0, 3 << 8)])],
+        vec![created(
+            ME,
+            EntityKind::Player,
+            &[
+                (BYTES_0, 3 << 8),
+                (SUMMON, PET as u32),
+                (SUMMON + 1, (PET >> 32) as u32),
+            ],
+        )],
         vec![created(
             PET,
             EntityKind::Unit,
@@ -246,6 +262,73 @@ fn the_pet_getters_read_the_world_at_the_call() {
         ),
         (None, None, None)
     );
+}
+
+/// `GetPetIcon` answers for our own pet as a hunter alone (`0x4beb3d`, `0x6116e0`), so the stock
+/// stable, which takes the icon as proof that `UnitCreatureFamily("pet")` answers
+/// (`PetStable.lua:161-164`), never joins a nil: not while the bar names a pet our summon does not
+/// name yet or any more, and not for a warlock's.
+#[test]
+fn the_pet_icon_answers_only_where_the_family_does() {
+    const BOAR: u32 = 113;
+    const ICON: &str = "Interface\\Icons\\Ability_Hunter_Pet_Boar";
+    let mut c = client();
+    c.write_pet(&[(ENTRY, BOAR)]);
+    let world = c.app.world_mut();
+    world
+        .resource_mut::<crate::names::NameCache>()
+        .insert_creature(
+            BOAR,
+            Some(crate::names::CreatureRecord {
+                name: "Stonetusk Boar".into(),
+                subname: None,
+                creature_type: 1,
+                pet_family: 5,
+                rank: 0,
+                type_flags: 0,
+                pet_spell_list: 0,
+                civilian: false,
+                racial_leader: false,
+                display_id: 607,
+            }),
+        );
+    world.insert_resource(crate::ui_pet_stats::PetFamilyTables {
+        families: benilla_formats::CreatureFamilies::from_rows([(
+            5,
+            benilla_formats::CreatureFamily {
+                name: "Boar".into(),
+                icon: ICON.into(),
+                pet_food_mask: 0,
+                min_scale: 1.0,
+                min_scale_level: 0,
+                max_scale: 1.0,
+                max_scale_level: 0,
+                skill_lines: [0, 0],
+            },
+        )]),
+        foods: Default::default(),
+    });
+    let read = |c: &mut Client| {
+        c.eval::<(Option<String>, Option<String>, Option<i64>)>(
+            true,
+            "local _, hunter = HasPetUI() return GetPetIcon(), UnitCreatureFamily('pet'), hunter",
+        )
+    };
+    let boar = || Some(String::from("Boar"));
+    assert_eq!(read(&mut c), (Some(ICON.into()), boar(), Some(1)));
+
+    c.write(ME, &[(SUMMON, 0), (SUMMON + 1, 0)]);
+    assert_eq!(read(&mut c), (None, None, None), "the bar without the unit");
+
+    c.write(
+        ME,
+        &[
+            (BYTES_0, 9 << 8),
+            (SUMMON, PET as u32),
+            (SUMMON + 1, (PET >> 32) as u32),
+        ],
+    );
+    assert_eq!(read(&mut c), (None, boar(), None), "a warlock's");
 }
 
 /// `PetWait` through the dispatcher (`0x4be480` → `0x4bd1d0`): with the pet stunned the gate

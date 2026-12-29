@@ -224,8 +224,8 @@ pub fn slide_response(
         let inv = 1.0 / lh;
         ((f(n[0]) * inv) as f32 as f64, f(n[1]) * inv)
     };
-    let p =
-        (-f(n[0]) * f(dir[0]) + (-f(n[1])) * f(dir[1]) + (-f(n[2])) * f(dir[2])) * (f(len) - f(t));
+    // z first (`0x635146`): against an edge the terms all but cancel, and the order shows.
+    let p = (-f(n[2]) * f(dir[2]) + -f(n[1]) * f(dir[1]) + -f(n[0]) * f(dir[0])) * (f(len) - f(t));
     let d = (f(n[1]) * ny + nx * f(n[0])) + f(n[2]) * 0.0;
     let s = if d.abs() < LEN_GUARD { p } else { p / d };
     out[0] = (nx * s) as f32;

@@ -289,7 +289,7 @@ pub(crate) fn simulate_ribbons(
                     },
                     false,
                 ),
-                f.exterior_admitted(&exterior_gate, camera_instance),
+                gates.exterior_admits(f, &exterior_gate, camera_instance),
                 gates.room_admits(f),
             ),
             // Entity-owned: server visibility bounds these, but vmangos streams transports
@@ -497,7 +497,9 @@ impl Plugin for RibbonPlugin {
             simulate_ribbons
                 .in_set(crate::billboard::BillboardPlace)
                 .after(crate::billboard::billboard_joint_palette)
-                .after(crate::rig_anim::finalize_rig_worlds),
+                .after(crate::rig_anim::finalize_rig_worlds)
+                // The draw-set gate reads this frame's horizon.
+                .after(crate::horizon::HorizonSet),
         );
     }
 }

@@ -716,16 +716,16 @@ schedule PostUpdate
   156 bevy_ecs::apply_deferred@156
   157 benilla_world::particles::buffer::begin_effect_frame
     in BillboardPlace
-  158 benilla_app::target::reticle::push_reticle
-  159 benilla_app::target::ring::push_ring
-  160 benilla_app::footprints::push_footprints
-  161 benilla_app::blob_shadow::push_shadows
-  162 benilla_app::pipe_warm::warm_effect_lane
-  163 benilla_world::water_fx::push_water_foam
-  164 benilla_world::liquid::drift::push_drift
-  165 benilla_world::weather::precip::push_precip
-  166 benilla_world::ground_fx::update_ground_fx_decals
+  158 benilla_app::target::ring::push_ring
+  159 benilla_app::footprints::push_footprints
+  160 benilla_app::blob_shadow::push_shadows
+  161 benilla_app::pipe_warm::warm_effect_lane
+  162 benilla_world::water_fx::push_water_foam
+  163 benilla_world::liquid::drift::push_drift
+  164 benilla_world::weather::precip::push_precip
+  165 benilla_world::ground_fx::update_ground_fx_decals
     in BillboardPlace
+  166 benilla_app::target::reticle::push_reticle
   167 benilla_world::particles::wire_child_emitters
     in BillboardPlace
   168 benilla_world::ribbons::simulate_ribbons
@@ -869,6 +869,11 @@ schedule PostUpdate
   CheckVisibility -> bevy_light::directional_light::update_directional_light_frusta
   Content -> Layout
   ExteriorCullSet -> benilla_world::liquid::surface::hide_liquid_surfaces
+  HorizonSet -> benilla_world::particles::buffer::begin_effect_frame
+  HorizonSet -> benilla_world::particles::model::update_model_particles
+  HorizonSet -> benilla_world::particles::sim::simulate_particles
+  HorizonSet -> benilla_world::particles::wire_child_emitters
+  HorizonSet -> benilla_world::ribbons::simulate_ribbons
   Layout -> PostLayout
   MarkNewlyHiddenEntitiesInvisible -> bevy_gizmos::aabb::draw_aabbs
   MarkNewlyHiddenEntitiesInvisible -> bevy_gizmos::aabb::draw_all_aabbs
