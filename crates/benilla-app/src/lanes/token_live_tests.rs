@@ -1029,6 +1029,80 @@ fn walk(guid: u64, from: [f32; 3], to: [f32; 3], duration_ms: u32) -> SessionEve
     }
 }
 
+/// A path the server starts 40 yd behind its unit runs on from where the unit stands (`0x601e4d` →
+/// `0x6021c0`), and one sent at 100 yd/s is held to 4× its run speed (`0x601f49`).
+#[test]
+fn a_walk_starts_where_its_unit_stands_and_keeps_to_its_speed() {
+    let mut c = seated(0);
+    let mate = c.app.world().resource::<crate::net::GuidIndex>().0[&MATE];
+    c.app
+        .world_mut()
+        .entity_mut(mate)
+        .insert(crate::net::UnitSpeeds(benilla_protocol::MoveSpeeds {
+            run: 7.0,
+            ..Default::default()
+        }));
+    let (from, to) = ([460.0, 600.0, 0.0], [780.0, 600.0, 0.0]);
+    for (sent_ms, ms) in [(100_000, 100_000), (3200, 10_000)] {
+        c.frame(vec![vec![walk(MATE, from, to, sent_ms)]]);
+        let world = c.app.world();
+        let spline = world.get::<crate::net::Spline>(mate).expect("a path");
+        let [first, last] = spline.points[..] else {
+            panic!("one leg: {:?}", spline.points);
+        };
+        assert!((first[0] - 500.0).abs() < 1.0, "sets off from {first:?}");
+        assert_eq!(last, to);
+        assert!(
+            spline.duration.as_millis().abs_diff(ms) < 50,
+            "{:?}",
+            spline.duration
+        );
+    }
+}
+
+/// A path with nothing to walk installs none (`0x601ed4`), and its unit turns at once, to a unit
+/// alone: `0x602e80` looks its target up with type mask 8.
+#[test]
+fn a_path_to_where_its_unit_stands_turns_it_to_a_unit_and_not_to_an_object() {
+    use benilla_assets::coords::wow_to_bevy;
+    use benilla_protocol::MonsterMoveFacing;
+    for (kind, turns) in [(EntityKind::Unit, true), (EntityKind::GameObject, false)] {
+        let mut c = seated(0);
+        let world = c.app.world_mut();
+        let mate = world.resource::<crate::net::GuidIndex>().0[&MATE];
+        let at = wow_to_bevy([500.0, 700.0, 0.0]);
+        let target = world
+            .spawn((
+                Transform::from_translation(at),
+                crate::net::NetEntity {
+                    kind,
+                    display_id: None,
+                    scale: 1.0,
+                },
+            ))
+            .id();
+        world
+            .resource_mut::<crate::net::GuidIndex>()
+            .0
+            .insert(0x77, target);
+        let here = [500.0, 600.0, 0.0];
+        let mut step = walk(MATE, here, here, 1000);
+        if let SessionEvent::MonsterMove { facing, .. } = &mut step {
+            *facing = MonsterMoveFacing::Target(0x77);
+        }
+        c.frame(vec![vec![step]]);
+        let world = c.app.world();
+        assert!(world.get::<crate::net::Spline>(mate).is_none());
+        // The mover's own facing: the display turns to it over the next frames.
+        let raw = world
+            .get::<crate::net::RemoteMotion>(mate)
+            .expect("mover state")
+            .orientation;
+        let north = (raw - std::f32::consts::FRAC_PI_2).abs() < 1e-4;
+        assert_eq!(north, turns, "{kind:?}: {raw}");
+    }
+}
+
 /// A relayed move that arrives while its unit walks a server path applies at once, where a later
 /// packet's listener reads it: a live spline (`+0xa4`) forces the apply (`0x618c43`), so the
 /// standing mover's move is neither re-based past its arrival (`0x618cfc`-`0x618d41`) nor left
@@ -1061,10 +1135,17 @@ fn a_listener_reads_a_member_whose_path_stopped_where_the_path_left_it() {
     fine_map_spy(&mut c, "party1");
     c.frame(vec![vec![walk(
         MATE,
-        [700.0, 600.0, 0.0],
-        [701.0, 600.0, 0.0],
+        [500.0, 600.0, 0.0],
+        [501.0, 600.0, 0.0],
         1_000_000,
     )]]);
+    // The path has it 200 yd on.
+    let mate = c.app.world().resource::<crate::net::GuidIndex>().0[&MATE];
+    c.app
+        .world_mut()
+        .get_mut::<crate::net::Spline>(mate)
+        .expect("a path")
+        .points = vec![[700.0, 600.0, 0.0], [701.0, 600.0, 0.0]];
     c.frame(vec![]);
     c.frame(vec![vec![halt(MATE, [702.0, 600.0, 0.0])]]);
     c.frame(vec![]);
@@ -1085,10 +1166,16 @@ fn a_listener_reads_the_first_move_after_a_path_where_it_put_it_and_the_next_whe
         MATE,
         [500.0, 600.0, 0.0],
         [510.0, 600.0, 0.0],
-        1,
+        1000,
     )]]);
-    c.frame(vec![]);
     let mate = c.app.world().resource::<crate::net::GuidIndex>().0[&MATE];
+    // The path's clock is real time: run it to its end.
+    c.app
+        .world_mut()
+        .get_mut::<crate::net::Spline>(mate)
+        .expect("a path")
+        .start -= std::time::Duration::from_secs(2);
+    c.frame(vec![]);
     assert!(
         c.app.world().get::<crate::net::Spline>(mate).is_none(),
         "the path has ended"
