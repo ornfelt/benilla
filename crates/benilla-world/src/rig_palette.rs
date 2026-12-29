@@ -503,13 +503,25 @@ impl RigPalettes {
     pub fn slot_headroom(&self) -> usize {
         MAX_RIG_SLOTS - self.slot_high + self.free_slots.len()
     }
+
+    /// Bones not held by any rig. A crowd of units (about 119 bones each) runs out of these before
+    /// the slots.
+    pub fn bone_headroom(&self) -> u32 {
+        MAX_PALETTE_BONES as u32 - self.live_bones
+    }
+
+    /// Whether one free range holds `bones`, as [`Self::alloc`] needs: the free bones may be
+    /// scattered in ranges each too short.
+    pub fn fits_bones(&self, bones: u32) -> bool {
+        self.free_ranges.iter().any(|&(_, len)| len >= bones)
+    }
 }
 
-/// A unit built without a palette rig because the table was full: it renders the bind pose until
-/// the app's `entities` heal rebuilds it (the `0x60abe0` display-swap teardown, `Reattached` so it
-/// does not re-fade) once there is headroom.
+/// A unit built without a palette rig because the table was full, with the bones it asked for: it
+/// renders the bind pose until the app's `entities` heal rebuilds it (the `0x60abe0` display-swap
+/// teardown, `Reattached` so it does not re-fade) once they fit.
 #[derive(Component)]
-pub struct RigStarved;
+pub struct RigStarved(pub u32);
 
 /// A registered rig, on the entity that owns its pose: its palette slot, joint entities and inverse
 /// bindposes. The slot is freed `on_replace`, not `on_remove`, because a gear or display rebuild

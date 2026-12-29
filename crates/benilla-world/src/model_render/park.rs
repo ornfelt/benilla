@@ -29,7 +29,7 @@ pub struct HiddenFrames(pub u16);
 /// Counts hidden frames, parks the long-hidden and unparks the shown, by last `PostUpdate`'s
 /// propagated `InheritedVisibility`.
 #[allow(clippy::type_complexity)]
-pub(super) fn park_hidden_parts(
+pub(crate) fn park_hidden_parts(
     mut commands: Commands,
     mut parts: Query<
         (

@@ -265,19 +265,23 @@ pub(super) struct ShownRebuild;
 /// makes room first; rebuilding into a tight table would starve again.
 const HEAL_MIN_HEADROOM: usize = 128;
 
+/// Bones the healer wants free in one range past the unit's own: its held items' and mount's, and
+/// the frame's other rebuild.
+const HEAL_BONE_MARGIN: u32 = 1024;
+
 /// Rebuilds per frame, so a starved stream-in burst heals over a second or two, not in one spike.
 const HEAL_PER_FRAME: usize = 2;
 
 /// Rebuild units whose attach was denied a palette rig (`RigStarved`), which otherwise stay at bind
-/// pose: the display swap's teardown, fade-skipped; a table full again re-marks them.
+/// pose: the display swap's teardown, fade-skipped; a table full again re-marks them. One whose
+/// bones do not fit yet is left as it stands, or it would be torn down only to starve again.
 #[allow(clippy::type_complexity)] // one query's two-marker filter
 pub(super) fn heal_rig_starved(
     mut commands: Commands,
     palettes: Res<benilla_world::rig_palette::RigPalettes>,
     starved: Query<
-        (Entity, &Guid),
+        (Entity, &Guid, &benilla_world::rig_palette::RigStarved),
         (
-            With<benilla_world::rig_palette::RigStarved>,
             With<VisualAttached>,
             Without<benilla_world::model_fade::DespawnFade>,
         ),
@@ -287,7 +291,10 @@ pub(super) fn heal_rig_starved(
     if starved.is_empty() || palettes.slot_headroom() < HEAL_MIN_HEADROOM {
         return;
     }
-    for (entity, guid) in starved.iter().take(HEAL_PER_FRAME) {
+    let fits = starved
+        .iter()
+        .filter(|(_, _, need)| palettes.fits_bones(need.0.saturating_add(HEAL_BONE_MARGIN)));
+    for (entity, guid, _) in fits.take(HEAL_PER_FRAME) {
         info!(
             "rig heal: guid {:016x} was denied a palette rig at attach — rebuilding (0x60abe0 shape)",
             guid.0
@@ -334,7 +341,7 @@ mod tests {
         let unit = app
             .world_mut()
             .spawn((
-                benilla_world::rig_palette::RigStarved,
+                benilla_world::rig_palette::RigStarved(1),
                 VisualAttached,
                 crate::net::Guid(0xB0B),
                 AppliedDisplay(Some(7)),
@@ -390,6 +397,43 @@ mod tests {
         );
     }
 
+    /// Slots free and bones not, as a crowd leaves the table: a unit whose bones do not fit stands as
+    /// it is, one that fits is rebuilt past it, and the first follows once its range opens.
+    #[test]
+    fn a_starved_unit_waits_for_its_bones_and_not_only_for_a_slot() {
+        use benilla_world::rig_palette::{RigPalettes, RigSkin, RigStarved};
+        let mut app = App::new();
+        app.init_resource::<RigPalettes>();
+        app.add_systems(Update, heal_rig_starved);
+        let hoard = {
+            let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
+            let free = palettes.bone_headroom() - (100 + HEAL_BONE_MARGIN);
+            RigSkin::allocate_bones(&mut palettes, free, Handle::default()).expect("an empty table")
+        };
+        let [big, small] = [119, 100].map(|bones| {
+            app.world_mut()
+                .spawn((
+                    RigStarved(bones),
+                    VisualAttached,
+                    crate::net::Guid(u64::from(bones)),
+                    AppliedDisplay(Some(7)),
+                ))
+                .id()
+        });
+        let waits = |app: &App, e: Entity| app.world().entity(e).contains::<VisualAttached>();
+        for _ in 0..3 {
+            app.update();
+        }
+        assert!(waits(&app, big), "19 bones short: left alone");
+        assert!(!waits(&app, small), "it fits, and is not held up");
+
+        app.world_mut()
+            .resource_mut::<RigPalettes>()
+            .free(hoard.slot);
+        app.update();
+        assert!(!waits(&app, big));
+    }
+
     /// The display swap's and the rig heal's teardowns drop the driver for the new model and keep
     /// the unit's committed sheath state, as the model rebuild (`0x60abe0`) leaves `[+0xd40]`.
     #[test]
@@ -423,7 +467,7 @@ mod tests {
         let healed = unit(&mut app, 7);
         app.world_mut()
             .entity_mut(healed)
-            .insert(benilla_world::rig_palette::RigStarved);
+            .insert(benilla_world::rig_palette::RigStarved(1));
         rebuild(&mut app, swapped);
         app.update();
         for (e, what) in [(swapped, "the swap"), (healed, "the heal")] {
@@ -638,7 +682,7 @@ mod tests {
         let unit = app
             .world_mut()
             .spawn((
-                benilla_world::rig_palette::RigStarved,
+                benilla_world::rig_palette::RigStarved(1),
                 VisualAttached,
                 benilla_world::model_fade::DespawnFade::default(),
                 crate::net::Guid(0xB0B),
