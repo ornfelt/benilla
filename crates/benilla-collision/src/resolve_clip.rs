@@ -381,8 +381,10 @@ pub fn closest_tri_edge(basis: &[[f32; 3]; 3], point: &[f32; 3], n: &[f32; 3]) -
     let mut best = f32::from_bits(0x7f7f_ffff);
     let mut acc = [0f32; 3];
     for i in 0..3 {
-        let e: [f64; 3] = core::array::from_fn(|k| f(basis[i][k]) - f(basis[ROT[i]][k]));
-        let len = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+        let mut e: [f64; 3] = core::array::from_fn(|k| f(basis[i][k]) - f(basis[ROT[i]][k]));
+        // Only y is stored, and so rounded (`0x634e01`); the length sums from z.
+        e[1] = f(e[1] as f32);
+        let len = (e[2] * e[2] + e[1] * e[1] + e[0] * e[0]).sqrt();
         if len.abs() < LEN_GUARD {
             continue;
         }
@@ -392,15 +394,14 @@ pub fn closest_tri_edge(basis: &[[f32; 3]; 3], point: &[f32; 3], n: &[f32; 3]) -
         let metric = if (dot1 - 1.0).abs() < PAR_GUARD {
             ray_point_dist_sq(&basis[i], point, n)
         } else {
+            // The cross product stays on the x87 stack, unrounded (`0x634e8e`).
             let c = [
-                (f(eh[1]) * f(n[2]) - f(eh[2]) * f(n[1])) as f32,
-                (f(eh[2]) * f(n[0]) - f(eh[0]) * f(n[2])) as f32,
-                (f(eh[0]) * f(n[1]) - f(eh[1]) * f(n[0])) as f32,
+                f(eh[1]) * f(n[2]) - f(eh[2]) * f(n[1]),
+                f(eh[2]) * f(n[0]) - f(eh[0]) * f(n[2]),
+                f(eh[0]) * f(n[1]) - f(eh[1]) * f(n[0]),
             ];
-            let s = -((f(c[2]) * f(point[2]) + f(c[1]) * f(point[1])) + f(c[0]) * f(point[0]));
-            let v = s
-                + ((f(c[2]) * f(basis[i][2]) + f(c[1]) * f(basis[i][1]))
-                    + f(c[0]) * f(basis[i][0]));
+            let s = -((c[2] * f(point[2]) + c[1] * f(point[1])) + c[0] * f(point[0]));
+            let v = s + ((c[2] * f(basis[i][2]) + c[1] * f(basis[i][1])) + c[0] * f(basis[i][0]));
             v * v
         };
 
@@ -464,15 +465,15 @@ pub fn slide_normal_select(
             let corner = three_plane_point(&hit_plane, &feature[0], &feature[1]);
             let a2 = closest_tri_edge(hit_basis, &corner, &c);
             let m0 = [
-                (f(a2[1]) * f(c[2]) - f(a2[2]) * f(c[1])) as f32,
-                (f(a2[2]) * f(c[0]) - f(a2[0]) * f(c[2])) as f32,
-                (f(a2[0]) * f(c[1]) - f(a2[1]) * f(c[0])) as f32,
+                (f(a2[2]) * f(c[1]) - f(a2[1]) * f(c[2])) as f32,
+                (f(a2[0]) * f(c[2]) - f(a2[2]) * f(c[0])) as f32,
+                (f(a2[1]) * f(c[0]) - f(a2[0]) * f(c[1])) as f32,
             ];
             let ml = ((f(m0[0]) * f(m0[0]) + f(m0[1]) * f(m0[1])) + f(m0[2]) * f(m0[2])).sqrt();
-            if ml > LEN_GUARD {
+            if !(ml < LEN_GUARD) {
                 let mi = 1.0 / ml;
                 let m: [f32; 3] = core::array::from_fn(|k| (f(m0[k]) * mi) as f32);
-                let d = (f(m[2]) * f(e0[2]) + f(m[1]) * f(e0[1])) + f(m[0]) * f(e0[0]);
+                let d = (f(m[0]) * f(e0[0]) + f(m[2]) * f(e0[2])) + f(m[1]) * f(e0[1]);
                 if d > 0.0 {
                     [-m[0], -m[1], -m[2]]
                 } else {
@@ -767,10 +768,10 @@ fn quad_edge_planes(verts: &[[f32; 3]; 9], idx: &[u8], extrude: &[f32; 3]) -> ([
 
 /// `CMovement::SweepVolume` (`0x632ba0`, `systems/collision/sweep.md#earliest-contact-sweep`):
 /// returns the travel of the volume along a direction to its first contact, and the leading faces
-/// that touch.
+/// that touch. It starts at `pos_override`, or at the mover's own position when that is `None`.
 #[allow(clippy::too_many_arguments)]
 pub fn earliest_contact(
-    pos: &[f32; 3],
+    this_pos: &[f32; 3],
     radius: f32,
     height: f32,
     flags: u32,
@@ -778,6 +779,7 @@ pub fn earliest_contact(
     dir: &[f32; 3],
     dist: f32,
     mask_inp: &crate::resolve_state::MaskSelectInput,
+    pos_override: Option<&[f32; 3]>,
     hits: &[HitRecord],
     world: &mut TraceWorld,
     face_table: &[u8; 0x20],
@@ -796,9 +798,30 @@ pub fn earliest_contact(
         *out_t = 0.0;
         return true;
     }
+    let mut pos = *pos_override.unwrap_or(this_pos);
     let mut h = height;
     if flags & 0x0020_0000 != 0 && liquid_list {
         h = (f(h) * f(THREE_Q)) as f32;
+    } else if flags & 0x2000 != 0 && flags & 0x4000_0000 != 0 {
+        // A falling hoverer sweeps the volume stretched down by its drop (`0x632c86`). A failed
+        // drop leaves the distance and the index unwritten (`0x632c9c`).
+        let mut drop = 1.0f32;
+        if !step_up_probe(
+            this_pos,
+            radius,
+            height,
+            flags,
+            mask_inp,
+            pos_override,
+            hits,
+            world,
+            face_table,
+            &mut drop,
+        ) {
+            return false;
+        }
+        h = (f(drop) + f(h)) as f32;
+        pos[2] = (f(pos[2]) - f(drop)) as f32;
     }
 
     // Only the prism takes the 1/36 floor (`0x632cba`); the bevels, the start of `best` and each
@@ -809,10 +832,16 @@ pub fn earliest_contact(
         dist
     };
     let disp: [f32; 3] = core::array::from_fn(|k| (f(d) * f(dir[k])) as f32);
-    let planes = crate::resolve_toolkit::capsule_kdop_planes(pos, h, radius);
-    let verts = swept_prism_verts(pos, h, radius);
+    let planes = crate::resolve_toolkit::capsule_kdop_planes(&pos, h, radius);
+    let verts = swept_prism_verts(&pos, h, radius);
 
-    if !static_overlap(pos, radius, h, flags, &disp, None, mask_inp, world) {
+    // The gather runs only without a passed start (`0x632d0c`), and reads the mover's own position
+    // and full height, never the ones above (`0x631e7c`, `0x632014`).
+    if pos_override.is_none()
+        && !static_overlap(
+            this_pos, radius, height, flags, &disp, None, mask_inp, world,
+        )
+    {
         *out_t = 0.0;
         return false;
     }

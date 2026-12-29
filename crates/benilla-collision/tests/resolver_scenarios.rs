@@ -60,7 +60,7 @@ impl World for Fixed {
 }
 
 /// `0x7c6140`: the drop still due over the next `ms` of the fall.
-fn fall_drop(st: &IntegState, ms: i32) -> f32 {
+fn fall_drop(st: &IntegState, ms: i32) -> f64 {
     let t = st.f78.wrapping_add(ms) as u32;
     let cm = Cm {
         flags: st.flags,
@@ -71,7 +71,7 @@ fn fall_drop(st: &IntegState, ms: i32) -> f32 {
         terminal_land: TERMINAL_LAND,
         terminal_swim: TERMINAL_SWIM,
     };
-    fall_displacement_ms_transport(&cm, t, st.pos[2]) as f32
+    fall_displacement_ms_transport(&cm, t, st.pos[2])
 }
 
 /// A human's body: half-width 0.3889 (width 0.7778 × scale 1 / 2), height 2.0278, step height 1.
@@ -304,4 +304,30 @@ fn a_fall_started_off_a_ledge_reanchors_the_heading_to_the_held_keys() {
         }
     }
     panic!("the walk never stepped off the ledge");
+}
+
+/// A falling hoverer sweeps its volume lowered by its drop, up to a yard (`0x632c86`), so it lands
+/// that far above the floor; without the bit the same fall ends on it.
+#[test]
+fn a_falling_hoverer_lands_a_yard_above_the_floor() {
+    let lands_at = |hover: u32| {
+        let mut world = Fixed(floor(0.0, -50.0, 50.0).to_vec());
+        let mut body = body_at([0.0, 0.0, 6.0]);
+        body.st.flags = 0x2000 | hover;
+        body.st.f7c = 6.0;
+        for _ in 0..200 {
+            let mut buf = Vec::new();
+            let r = resolve(
+                &mut body, [0.0; 3], FRAME_MS, &mut buf, &mut world, fall_drop,
+            );
+            if r.landed {
+                assert!(r.ground_record.is_some(), "the floor is the ground");
+                return body.st.pos[2];
+            }
+        }
+        panic!("never landed: {:?}", body.st.pos);
+    };
+    let (plain, hovering) = (lands_at(0), lands_at(0x4000_0000));
+    assert!(plain.abs() < 0.01, "plain fall: {plain}");
+    assert!((hovering - 1.0).abs() < 0.01, "hovering fall: {hovering}");
 }

@@ -58,6 +58,7 @@ fn sweep(facets: &[HitRecord], pos: [f32; 3], dir: [f32; 3], dist: f32) -> Sweep
         &dir,
         dist,
         &mask,
+        None,
         facets,
         &mut world,
         &PRISM_FACE_TABLE,
