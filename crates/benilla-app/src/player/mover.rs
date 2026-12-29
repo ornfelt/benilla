@@ -824,6 +824,25 @@ pub(crate) fn resolve_body(
     resolve_passes(body, &mut q, disp, ms)
 }
 
+/// `0x631670` for a mover standing at `feet` (Bevy): whether a body of this size, under the class
+/// word its unit gives, has no room there.
+pub(crate) fn has_no_room(
+    world: &benilla_world::collision::WorldCollision<'_, '_>,
+    owner: super::MoverOwner,
+    feet: Vec3,
+    height: f32,
+    radius: f32,
+) -> bool {
+    let mut q = ReferenceWorld {
+        world,
+        mask: class_word(owner.driven, false, owner.ghost),
+        facets: Default::default(),
+        water: None,
+    };
+    let feet = benilla_assets::coords::bevy_to_wow(feet);
+    benilla_collision::assemble::is_obstructed(feet, height, radius, &mut q)
+}
+
 /// A lift's carrier push (`0x6343b0`) on the local player: its reference body swept from where it
 /// stands to `to` (Bevy), where the deck carries it ([`carrier_sweep`]). The travel a facet stops
 /// it after, `None` when it rides on.

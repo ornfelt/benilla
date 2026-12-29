@@ -22,7 +22,8 @@ use bevy::prelude::*;
 use crate::net::{Guid, NetEntity, ObjectStore};
 
 use super::collision_height::{
-    collision_body_for, collision_height_for, CollisionBody, CollisionHeight,
+    collision_body_for, collision_height_for, prism_display_id, room_to_grow, CollisionBody,
+    CollisionHeight,
 };
 use super::{Creatures, VisualAttached};
 
@@ -32,6 +33,11 @@ const SCALE_EASE_SECS: f32 = 2.0;
 /// The display id the visual was built with, cube included.
 #[derive(Component)]
 pub(crate) struct AppliedDisplay(pub(crate) Option<u32>);
+
+/// Our character grew with no room for it, so its mover keeps the size it had
+/// (`0x60b3be` skips `0x6174b0`) until the scale changes again; it is drawn at the new scale.
+#[derive(Component)]
+pub(super) struct NoRoomToGrow;
 
 /// The reference rebuilt this unit's display (`0x60abe0`): the display watcher (`0x6049b5`), the
 /// health watcher's return to life (`0x604835`) or slot 3 (`0x5fbe28`) found a new record set
@@ -100,6 +106,8 @@ pub(super) fn refresh_live_display(
             Option<&CollisionHeight>,
             Option<&CollisionBody>,
             &Transform,
+            Has<crate::net::SelfPlayer>,
+            Option<&NoRoomToGrow>,
         ),
         // A torn-down unit is freed, not rebuilt (`0x464920`).
         (
@@ -118,6 +126,8 @@ pub(super) fn refresh_live_display(
     mut swapped: MessageWriter<DisplaySwapped>,
     mut fx: super::spell_fx::RebuildFx,
     mut kit_sounds: MessageWriter<crate::creature_anim::SpellKitSound>,
+    world: Option<benilla_world::collision::WorldCollision>,
+    net_commands: Option<Res<crate::net::NetCommands>>,
 ) {
     // This frame's unit rebuilds, the latest of each unit's with the row it resolved: it ends
     // whatever came before it.
@@ -143,7 +153,8 @@ pub(super) fn refresh_live_display(
             );
         }
     }
-    for (entity, guid, mut net, store, applied, height, body, tf) in &mut entities {
+    for (entity, guid, mut net, store, applied, height, body, tf, ours, no_room) in &mut entities {
+        let mut keeps_size = no_room.is_some();
         // ── The display swap ─────────────────────────────────────────────────────────────────
         // A unit takes the row its update's rebuild resolved; only a unit's display is watched.
         if let Some(&(at, to)) = rebuilt.get(&entity) {
@@ -200,6 +211,25 @@ pub(super) fn refresh_live_display(
                     "scale change: guid {:016x} {} -> {} (2 s cosine ease, 0x614bbf)",
                     guid.0, net.scale, live
                 );
+                // Only our own character's growth is tested for room (`0x60b1f4`, `0x5fa6d0`): with
+                // none it keeps its size, and the server is asked to end the growth (`0x60b200`).
+                keeps_size = ours
+                    && live > net.scale
+                    && world.as_ref().is_some_and(|world| {
+                        let prism = prism_display_id(Some(store), net.display_id);
+                        let (height, radius) = room_to_grow(creatures.as_deref(), prism, live);
+                        let owner = crate::player::mover_owner(&store.0, |_| None);
+                        let feet = tf.translation;
+                        crate::player::mover::has_no_room(world, owner, feet, height, radius)
+                    });
+                if keeps_size {
+                    commands.entity(entity).insert(NoRoomToGrow);
+                    if let Some(net) = net_commands.as_deref() {
+                        let _ = net.0.send(crate::net::ClientCommand::CancelGrowthAura);
+                    }
+                } else if no_room.is_some() {
+                    commands.entity(entity).remove::<NoRoomToGrow>();
+                }
                 net.scale = live;
                 commands.entity(entity).insert(ScaleEase {
                     from: tf.scale.x,
@@ -213,7 +243,10 @@ pub(super) fn refresh_live_display(
         // From the native display (`[unit+0x110]+0x1f8`) and `SCALE_X`, not the rendered swap
         // above; recomputed and diffed each frame, as no change gate covers both. It snaps to the
         // target scale: easing it would drag the depth lines through two seconds of depths.
-        let prism = super::collision_height::prism_display_id(Some(store), net.display_id);
+        if keeps_size {
+            continue;
+        }
+        let prism = prism_display_id(Some(store), net.display_id);
         let h = collision_height_for(creatures.as_deref(), prism, net.scale);
         if height != Some(&h) {
             debug!(
@@ -615,6 +648,71 @@ mod tests {
                 Some(7),
                 "{kind:?}"
             );
+        }
+    }
+
+    /// Our character under a ceiling 3 yd up grows only while the new body fits: at 1.4 it does; at
+    /// 2.0 it keeps the size it had and asks the server to end the growth (`0x60b200`), once; it
+    /// takes the next size it shrinks to. Another unit grows whatever is over it (`0x60b39c`).
+    #[test]
+    fn our_character_grows_only_where_there_is_room() {
+        use avian3d::prelude::*;
+        for ours in [true, false] {
+            let (mut app, unit) = displayed_unit(true);
+            app.init_resource::<benilla_world::collision::MoverTraceExclusions>();
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::transform::TransformPlugin,
+                bevy::asset::AssetPlugin::default(),
+                bevy::scene::ScenePlugin,
+                PhysicsPlugins::new(PostUpdate),
+            ));
+            app.init_asset::<Mesh>()
+                .init_resource::<benilla_world::collision::ColliderEpoch>();
+            benilla_world::world_point::init_world_point_resources(app.world_mut());
+            let (tx, rx) = crossbeam_channel::unbounded();
+            app.insert_resource(crate::net::NetCommands(tx));
+            app.finish();
+            app.cleanup();
+            // The floor it stands on and the ceiling, wound up and down.
+            for (y, tris) in [
+                (0.0, vec![[0u32, 2, 1], [0, 3, 2]]),
+                (3.0, vec![[0, 1, 2], [0, 2, 3]]),
+            ] {
+                let corner = |x: f32, z: f32| Vec3::new(x, y, z);
+                let quad = vec![
+                    corner(-5.0, -5.0),
+                    corner(5.0, -5.0),
+                    corner(5.0, 5.0),
+                    corner(-5.0, 5.0),
+                ];
+                app.world_mut().spawn((
+                    RigidBody::Static,
+                    Collider::trimesh(quad, tris),
+                    Transform::default(),
+                ));
+            }
+            if ours {
+                app.world_mut()
+                    .entity_mut(unit)
+                    .insert(crate::net::SelfPlayer);
+            }
+            app.update();
+            let mut grow = |scale: f32| {
+                app.world_mut().get_mut::<ObjectStore>(unit).unwrap().0 =
+                    benilla_protocol::ObjectFields::from_pairs(&[(4, scale.to_bits())]);
+                app.update();
+                app.update();
+                let cancels = rx
+                    .try_iter()
+                    .filter(|c| matches!(c, crate::net::ClientCommand::CancelGrowthAura))
+                    .count();
+                let height = app.world().get::<CollisionHeight>(unit).unwrap().0;
+                (height / crate::player::DEFAULT_COLLISION_HEIGHT, cancels)
+            };
+            assert_eq!(grow(1.4), (1.4, 0), "2.84 yd fits");
+            assert_eq!(grow(2.0), if ours { (1.4, 1) } else { (2.0, 0) });
+            assert_eq!(grow(1.2), (1.2, 0), "a smaller size is always taken");
         }
     }
 

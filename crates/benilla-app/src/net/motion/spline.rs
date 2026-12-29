@@ -638,9 +638,6 @@ const FOOT_SLACK: f32 = 1.0 / 36.0;
 /// The squared distance (yd²) from the walked pose at which a ground path's end point snaps the
 /// mover onto itself: `0x616d60` compares with 9.0 (`0x80c5bc`, at `0x616d90`).
 const PATH_END_SNAP_SQ: f32 = 9.0;
-/// The most a hovering faller's sweep reaches below its feet (yd): `0x632ba0` measures the drop
-/// to the floor from 1.0 (`0x632c8c`, `0x632a30`) and extends the volume down by it.
-const HOVER_FALL_DROP: f32 = 1.0;
 /// The height of the mover volume's foot over its apex, per yard of radius: its four bevels rise
 /// 1.849399 per yard out from the feet (`0x631440`).
 const FOOT_RISE: f32 = 1.849_399;
@@ -655,88 +652,77 @@ pub(super) const FALL_REFUSED: u32 = crate::creature_anim::move_flags::SWIMMING
 pub(super) const TICK_WINDOW_MAX_MS: u64 = 250;
 
 /// An idle unit's fall from where it stands, played frame by frame as the reference's movement
-/// tick integrates it (`0x616620`): the arc's clock `+0x78` from rest at the seat `+0x7c`
-/// (`0x7c61f0`), the drop `D(t)` in closed form (`0x7c5e70`). It ends on a floor, landing at the
-/// sweep's contact (`0x635a00` → `0x7c6290`), which for a hovering unit is up to a yard above the
-/// floor (`0x632ba0`); a landed idle mover is not integrated again (`0x6166f5`). It also ends when
-/// the creature marker starts the unit
-/// swimming, which runs on the stepped feet before the next step, as the swim decision runs after
-/// the tick's integration (`0x616795` → `0x6030c0`) and its swim start lands the fall (`0x7c6e50`
-/// → `0x7c6290`).
+/// tick integrates it (`0x616620`): the arc from rest at the seat (`0x7c61f0`), swept by the
+/// unit's own body through the fall resolver (`0x6341e3` → `0x635b00`), so a lip its body meets
+/// stops it or turns it aside. It ends on a floor, landing at the sweep's contact (`0x635a00` →
+/// `0x7c6290`), which for a hovering unit is up to a yard above the floor (`0x632ba0`); a landed
+/// idle mover is not integrated again (`0x6166f5`). It also ends when the creature marker starts
+/// the unit swimming, which runs on the stepped feet before the next step, as the swim decision
+/// runs after the tick's integration (`0x616795` → `0x6030c0`) and its swim start lands the fall
+/// (`0x7c6e50` → `0x7c6290`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct IdleFall {
-    /// The arc's clock (ms): every frame's window, at most [`TICK_WINDOW_MAX_MS`] of it.
-    elapsed_ms: u32,
+    /// The mover as the last step left it, its arc's clock `+0x78` and launch height `+0x7c` in it.
+    body: benilla_collision::assemble::Body,
     /// The frame clock (ms) the last step ran at.
     last_ms: u64,
 }
 
-/// What one frame of an [`IdleFall`] did.
-enum FallStep {
-    /// The world query under the step failed: the body hangs, its clock kept (`0x634154`).
-    Hang(IdleFall),
-    /// In the air at this Y.
-    Falling(IdleFall, f32),
-    /// The step met this floor.
-    Landed(f32),
+impl IdleFall {
+    /// `StartFalling(0)` (`0x7c61f0`) for a mover standing at `feet` (Bevy), at rest.
+    fn from_rest(feet: Vec3, now_ms: u64) -> Self {
+        let mut body = benilla_collision::assemble::Body::default();
+        body.st.pos = bevy_to_wow(feet);
+        body.st.flags = crate::creature_anim::move_flags::FALLING;
+        body.st.f7c = body.st.pos[2];
+        body.floor = body.st.pos[2];
+        body.support_pt = [0.0, 0.0, 1.0];
+        Self {
+            body,
+            last_ms: now_ms,
+        }
+    }
+
+    /// Whether it is still in the air.
+    fn airborne(&self) -> bool {
+        self.body.st.flags & crate::creature_anim::move_flags::FALLING != 0
+    }
 }
 
-/// One frame of `fall` for a body at `xz` that fell from `seat_y` and stands at `prev_y`, the
-/// frame clock at `now_ms`. The step's world query is the fall's swept box under the mover's
-/// class word `class` (`0x633840`, the x and y of [`crate::player::edge::swept_xy`], z from the
-/// step's end to the body's top), and a face crossed on the way down, or a water-walker's surface
-/// (the 0x30000 liquid facets its class word gathers, `0x63162e`), lands it.
+/// One frame of `fall` for a body standing at `feet`, the frame clock at `now_ms`: the tick's
+/// window of it, at most [`TICK_WINDOW_MAX_MS`], through the mover's resolver. A step whose world
+/// query fails hangs, its clock kept (`0x634154`). `water` is the surface (WoW z) a water-walker
+/// lands on (the 0x30000 liquid facets its class word gathers, `0x63162e`).
 #[allow(clippy::too_many_arguments)] // the step's whole state
 fn step_idle_fall(
     world: &benilla_world::collision::WorldCollision,
-    fall: IdleFall,
-    xz: [f32; 2],
-    seat_y: f32,
-    prev_y: f32,
+    mut fall: IdleFall,
+    walker: WalkerBody,
+    feet: Vec3,
     now_ms: u64,
     feather: bool,
     water: Option<f32>,
     hover: bool,
-    class: u32,
-) -> FallStep {
-    // A hovering faller's volume reaches up to a yard below its feet (`0x632ba0`, under FALLING
-    // and HOVER), so it lands that far above what it meets, and stays put within a yard of it.
-    let reach = if hover { HOVER_FALL_DROP } else { 0.0 };
-    let window = now_ms.saturating_sub(fall.last_ms).min(TICK_WINDOW_MAX_MS) as u32;
-    let elapsed_ms = fall.elapsed_ms.saturating_add(window);
-    let next_y = (seat_y - super::remote::fall_drop(0.0, elapsed_ms, feather)).min(prev_y);
-    let feet = Vec3::new(xz[0], prev_y, xz[1]);
-    let (lo, hi) = crate::player::edge::swept_xy(
-        feet,
-        Vec3::new(0.0, next_y - prev_y, 0.0),
-        crate::player::edge::Sweep::Fall {
-            drop: prev_y - next_y,
-        },
-        crate::entities::CollisionBody::default(),
-    );
-    let top = prev_y + crate::player::CAPSULE_HEIGHT;
-    if !world.gather_ready([lo[0], lo[1], next_y - reach], [hi[0], hi[1], top], class) {
-        return FallStep::Hang(IdleFall {
-            last_ms: now_ms,
-            ..fall
-        });
+) -> IdleFall {
+    use crate::creature_anim::move_flags::{FALLING, HOVER, SAFE_FALL};
+    let ms = now_ms.saturating_sub(fall.last_ms).min(TICK_WINDOW_MAX_MS) as i32;
+    fall.last_ms = now_ms;
+    if ms == 0 {
+        return fall;
     }
-    let band = FOOT_RISE * crate::player::CAPSULE_RADIUS + FOOT_SLACK;
-    let origin = Vec3::new(xz[0], prev_y + band, xz[1]);
-    let floor = world
-        .ray_body(origin, Dir3::NEG_Y, band + (prev_y - next_y) + reach)
-        .map(|h| origin.y - h.distance);
-    let surface = water.filter(|w| *w >= next_y - reach && *w <= prev_y);
-    match floor.into_iter().chain(surface).reduce(f32::max) {
-        Some(f) => FallStep::Landed((f + reach).min(prev_y)),
-        None => FallStep::Falling(
-            IdleFall {
-                elapsed_ms,
-                last_ms: now_ms,
-            },
-            next_y,
-        ),
-    }
+    let body = &mut fall.body;
+    body.st.pos = bevy_to_wow(feet);
+    walker.shape(body);
+    // The fall, its steep support and falling far are the body's own between steps.
+    body.st.flags = (body.st.flags & (FALLING | 0x0400_0000 | 0x4000))
+        | if feather { SAFE_FALL } else { 0 }
+        | if hover { HOVER } else { 0 };
+    let v = body.st.f84 * ms as f32 * 0.001;
+    let drift = [body.st.f68 * v, body.st.f6c * v, 0.0];
+    let owner = walker.owner;
+    let mask = crate::player::mover::class_word(owner.driven, water.is_some(), owner.ghost);
+    crate::player::mover::resolve_body(body, world, drift, ms, mask, water);
+    fall
 }
 
 /// One walker step's answer: the Y it ends at, `None` when the sweep found no floor, and whether
@@ -753,6 +739,24 @@ struct WalkerBody {
     size: crate::entities::CollisionBody,
     height: f32,
     owner: crate::player::MoverOwner,
+}
+
+impl WalkerBody {
+    /// Gives `body` the unit's size and the limits that go with who drives it: the step height
+    /// `0x617430` gives, `+0xb8` for a player's and 2.0 for a creature's, and the walkable limit.
+    fn shape(&self, body: &mut benilla_collision::assemble::Body) {
+        body.st.radius = self.size.radius;
+        body.st.vmax_land = crate::player::TERMINAL_VELOCITY;
+        body.st.vmax_swim = crate::player::FEATHER_TERMINAL_VELOCITY;
+        body.height = self.height;
+        body.step_height = if self.owner.driven {
+            self.size.step
+        } else {
+            crate::player::CREATURE_STEP_UP_HEIGHT
+        };
+        body.player_driven = self.owner.driven;
+        body.hover_rise = crate::player::HOVER_CLIMB_RATE;
+    }
 }
 
 /// The walker's step from `from` (last frame's xz and Y) to `xz` with Δz = 0 (`0x616cb0` zeroes
@@ -774,18 +778,8 @@ fn walker_step(
     let driven = walker.owner.driven;
     let mut body = benilla_collision::assemble::Body::default();
     body.st.pos = from;
-    body.st.radius = walker.size.radius;
-    body.st.vmax_land = crate::player::TERMINAL_VELOCITY;
-    body.st.vmax_swim = crate::player::FEATHER_TERMINAL_VELOCITY;
-    body.height = walker.height;
+    walker.shape(&mut body);
     body.floor = from[2];
-    body.step_height = if driven {
-        walker.size.step
-    } else {
-        crate::player::CREATURE_STEP_UP_HEIGHT
-    };
-    body.player_driven = driven;
-    body.hover_rise = crate::player::HOVER_CLIMB_RATE;
     body.support_pt = [0.0, 0.0, 1.0];
     // A direction bit opens `0x634100`'s gate; HOVER keeps the body a yard up (`0x636e81`).
     body.st.flags = 0x1 | if hover { 0x4000_0000 } else { 0 };
@@ -1166,46 +1160,38 @@ pub(in crate::net) fn ground_clamp_creatures(
                 continue;
             }
             if let Some(fall) = same_pose.and_then(|c| c.fall).filter(|_| !starts) {
-                let class = benilla_world::collision::WorldCollision::UNIT_MOVER_CLASS
-                    | if water_walking {
-                        benilla_world::collision::WorldCollision::WATER_WALK_CLASS
-                    } else {
-                        0
-                    };
                 let feather = move_word & crate::creature_anim::move_flags::SAFE_FALL != 0;
                 let water = water_at(t.translation);
-                let (y, fall) = match step_idle_fall(
+                let fall = step_idle_fall(
                     &world,
                     fall,
-                    xz,
-                    seat_y,
-                    t.translation.y,
+                    walker,
+                    t.translation,
                     now_ms,
                     feather,
                     water,
                     hover,
-                    class,
-                ) {
-                    FallStep::Hang(f) => (t.translation.y, Some(f)),
-                    FallStep::Falling(f, y) => (y, Some(f)),
-                    FallStep::Landed(floor) => {
-                        landings.write(crate::creature_anim::HardLanding {
-                            entity,
-                            descent: seat_y - floor,
-                        });
-                        (floor, None)
-                    }
-                };
-                if y != t.translation.y {
+                );
+                let st = &fall.body.st;
+                if !fall.airborne() {
+                    landings.write(crate::creature_anim::HardLanding {
+                        entity,
+                        descent: st.f7c - st.pos[2],
+                    });
+                }
+                // A lip can turn the body aside, so the whole position is the step's.
+                let at = wow_to_bevy(st.pos);
+                if at != t.translation {
                     moved += 1;
-                    t.translation.y = y;
+                    t.translation = at;
                     if let Some(rm) = motion.as_deref_mut() {
-                        rm.wow_pos = bevy_to_wow(t.translation);
+                        rm.wow_pos = st.pos;
                     }
                 }
                 if let Some(c) = clamped.as_deref_mut() {
-                    c.y_written = t.translation.y;
-                    c.fall = fall;
+                    c.xz = [at.x, at.z];
+                    c.y_written = at.y;
+                    c.fall = fall.airborne().then_some(fall);
                 }
                 continue;
             }
@@ -1223,10 +1209,7 @@ pub(in crate::net) fn ground_clamp_creatures(
                 epoch: epoch.get(),
                 modes: granted,
                 path: None,
-                fall: starts.then_some(IdleFall {
-                    elapsed_ms: 0,
-                    last_ms: now_ms,
-                }),
+                fall: starts.then(|| IdleFall::from_rest(t.translation, now_ms)),
                 swam: false,
                 flew: false,
             };
@@ -1529,7 +1512,7 @@ impl GroundClamped {
 
     /// An idle fall's clock (ms) while it is in the air, the arc the animation driver reads.
     pub(crate) fn fall_ms(&self) -> Option<u32> {
-        self.fall.map(|f| f.elapsed_ms)
+        self.fall.map(|f| f.body.st.f78 as u32)
     }
 }
 
@@ -2247,6 +2230,45 @@ mod under_floor {
             (after.seat_y, after.y_written, after.epoch),
             "a held unit's memo is untouched — nothing re-asked the ground"
         );
+    }
+
+    /// A fall sweeps the unit's own body (`0x635b00` on `+0xb0`): over a gap 1.2 yd wide a body of
+    /// the constructor's 1/3 yd half-width drops to the terrain, and one of 1.5 yd is caught by the
+    /// gap's edges, though nothing lies under its centre.
+    #[test]
+    fn a_fall_is_caught_by_the_edges_its_own_body_meets() {
+        // Its foot's bevels meet both edges, 0.6 yd out.
+        let wedged = FLOOR_Y - 0.6 * super::FOOT_RISE;
+        for (radius, rests) in [(None, TERRAIN_Y), (Some(1.5), wedged)] {
+            let (mut app, npc) = half_arrived_world();
+            for (x0, x1) in [(-5.0, -0.6), (0.6, 5.0)] {
+                let y = FLOOR_Y;
+                app.world_mut().spawn((
+                    RigidBody::Static,
+                    Collider::trimesh(
+                        vec![
+                            Vec3::new(x0, y, -5.0),
+                            Vec3::new(x1, y, -5.0),
+                            Vec3::new(x1, y, 5.0),
+                            Vec3::new(x0, y, 5.0),
+                        ],
+                        vec![[0u32, 2, 1], [0, 3, 2]],
+                    ),
+                    Transform::default(),
+                ));
+            }
+            if let Some(radius) = radius {
+                app.world_mut()
+                    .entity_mut(npc)
+                    .insert(crate::entities::CollisionBody { radius, step: 1.0 });
+            }
+            set_y(&mut app, npc, FLOOR_Y + 3.0);
+            app.update();
+            clamp(&mut app);
+            frames(&mut app, 120, 16);
+            let y = y_of(&app, npc);
+            assert!((y - rests).abs() < 1.0e-3, "{radius:?}: {y}, not {rests}");
+        }
     }
 
     /// With nothing below, the fall goes on: no floor ever puts the unit back at its seat.
