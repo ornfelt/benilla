@@ -110,7 +110,12 @@ impl PetLive<'_, '_> {
             }
             None => (None, None, Vec::new()),
         };
-        crate::ui_pet_stats::stats_for(pet, self.player(), self.stat_tables.as_deref(), family)
+        crate::ui_pet_stats::stats_for(
+            pet.map(|s| (bar.spells.pet_guid, s)),
+            self.player(),
+            self.stat_tables.as_deref(),
+            family,
+        )
     }
 
     /// The menu's predicates: the pet summoned by us alone, no charmed-by leg (`0x4be500`).

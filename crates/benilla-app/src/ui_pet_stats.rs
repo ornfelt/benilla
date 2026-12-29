@@ -1,12 +1,14 @@
 //! The hunter pet's paper-doll stat block (`GetPetHappiness`, `GetPetLoyalty`,
 //! `GetPetTrainingPoints`, `GetPetExperience`, `HasPetUI`) and the pet's family word and diet.
 //!
-//! The four stat bindings share one gate, `0x6116e0(pet)`: the pet resolves, has a
-//! `UNIT_FIELD_PETNUMBER`, is ours, and our class byte is Hunter, so a warlock's imp answers
-//! nothing. `UnitCreatureFamily("pet")` (`0x51a310`) has no class test, so the imp still shows
-//! "Imp", while `GetPetFoodTypes()` (`0x4bea10`) shares the `0x6116e0` gate, so a non-hunter's pet
-//! has no diet even when its family row has a food mask. Each reads the pet at the call through
-//! the host (`crate::ui_pet::PetLive`).
+//! The four stat bindings share one gate, `0x6116e0(pet)`
+//! ([`crate::ui_pet::is_player_or_hunter_pet`]), so a warlock's imp answers nothing.
+//! `UnitCreatureFamily("pet")` (`0x51a310`) has no gate, so the imp still shows "Imp", while
+//! `GetPetFoodTypes()` (`0x4bea4e`) and `GetPetIcon()` (`0x4beb3d`) share it, so a non-hunter's pet
+//! has no diet and no icon even when its family row has them. The gate asks that our charm or
+//! summon is this pet, the unit the `"pet"` token names, so wherever the icon answers, so does the
+//! family word the stock stable joins to it (`PetStable.lua:161-164`). Each reads the pet at the
+//! call through the host (`crate::ui_pet::PetLive`).
 
 use bevy::prelude::*;
 
@@ -14,10 +16,6 @@ use benilla_ui::script::PetStats;
 
 use crate::names::NameCache;
 use crate::net::ObjectStore;
-
-/// `UNIT_FIELD_BYTES_0` byte 1, Hunter: the class the stat gate tests (`0x611752`). The enum is
-/// pinned by `GetComboPoints` (`0x51a190`), which tests 4 and 0xB, Rogue and Druid, on that byte.
-const CLASS_HUNTER: u8 = 3;
 
 /// Power index 4, the happiness `GetPetHappiness` buckets: read by index, as a pet's displayed
 /// power is focus.
@@ -102,36 +100,26 @@ pub(crate) fn family_for(
     )
 }
 
-/// The whole stat block for the current pet, or [`PetStats::default`] with none.
+/// The whole stat block for the current pet, held under its guid, or [`PetStats::default`] with
+/// none.
 pub(crate) fn stats_for(
-    pet: Option<&ObjectStore>,
+    pet: Option<(u64, &ObjectStore)>,
     self_store: Option<&ObjectStore>,
     tables: Option<&PetStatTables>,
     family: (Option<String>, Option<String>, Vec<String>),
 ) -> (bool, PetStats) {
     let (_, icon, food_types) = family;
-    let Some(fields) = pet.map(|s| &s.0) else {
+    let Some((guid, store)) = pet else {
         return (false, PetStats::default());
     };
+    let fields = &store.0;
     // `HasPetUI`'s first return (`0x4be697`): a pet that resolves and has a pet number. A
     // possessed creature has a bar and no pet number, so no paper doll.
     let has_ui = fields.unit_is_pet_or_charm();
-    // Its second return is our class; the owner leg always holds, as the server gives us a bar
-    // only for a pet we control.
-    let hunter = has_ui
-        && self_store.map(|s| ((s.0.unit_bytes_0().unwrap_or(0) >> 8) & 0xff) as u8)
-            == Some(CLASS_HUNTER);
-    if !hunter {
-        // The icon passes the gate and the diet does not (module doc): a mind-controlled boar
-        // under a non-hunter (family 5, food mask 63) gets no diet.
-        return (
-            has_ui,
-            PetStats {
-                // Whether the reference gates the icon is untraced.
-                icon,
-                ..PetStats::default()
-            },
-        );
+    // Its second return, and the gate of all the rest: a mind-controlled boar under a non-hunter
+    // (family 5, food mask 63) gets no diet and no icon.
+    if !crate::ui_pet::is_player_or_hunter_pet(store, guid, self_store) {
+        return (has_ui, PetStats::default());
     }
     let (happiness, damage_percentage, loyalty_rate) =
         happiness_of(tables, fields.unit_power(POWER_HAPPINESS).unwrap_or(0));
@@ -167,26 +155,38 @@ mod tests {
     const PETXP: u16 = 141;
     const PETNEXTXP: u16 = 142;
     const TRAINING: u16 = 149;
+    /// `OBJECT_FIELD_TYPE`, 9 for a creature.
+    const TYPE: u16 = 2;
     /// `OBJECT_FIELD_ENTRY`, the pet's creature-template id.
     const ENTRY: u16 = 3;
+    const CHARM: u16 = 6;
+    const SUMMON: u16 = 8;
+    /// The guid the pet is held under.
+    const PET: u64 = 0x2a;
     /// vmangos `creature_template` entries: Imp (`pet_family` 23) and Stonetusk Boar (5).
     const IMP_ENTRY: u32 = 416;
     const BOAR_ENTRY: u32 = 113;
 
+    /// A hunter whose summon is the pet.
     fn hunter() -> ObjectStore {
-        ObjectStore(ObjectFields::from_pairs(&[(
-            BYTES_0,
-            u32::from(CLASS_HUNTER) << 8,
-        )]))
+        ObjectStore(ObjectFields::from_pairs(&[
+            (BYTES_0, 3 << 8),
+            (SUMMON, PET as u32),
+        ]))
     }
 
+    /// A warlock whose summon is the pet.
     fn warlock() -> ObjectStore {
-        ObjectStore(ObjectFields::from_pairs(&[(BYTES_0, 9 << 8)]))
+        ObjectStore(ObjectFields::from_pairs(&[
+            (BYTES_0, 9 << 8),
+            (SUMMON, PET as u32),
+        ]))
     }
 
     /// A boar with loyalty level 6, full happiness, part-trained and mid-XP.
     fn boar() -> ObjectStore {
         ObjectStore(ObjectFields::from_pairs(&[
+            (TYPE, 0x9),
             (ENTRY, BOAR_ENTRY),
             (PETNUMBER, 42),
             (BYTES_1, 6 << 8),             // loyalty level in byte 1
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn a_hunters_boar_reads_every_field() {
         let Some(t) = tables() else { return };
-        let (has_ui, s) = stats_for(Some(&boar()), Some(&hunter()), Some(&t), no_family());
+        let (has_ui, s) = stats_for(Some((PET, &boar())), Some(&hunter()), Some(&t), no_family());
         assert!(has_ui && s.hunter_pet);
         assert_eq!(s.happiness, Some(3));
         assert_eq!(s.damage_percentage, 125.0);
@@ -268,11 +268,12 @@ mod tests {
         let Some(t) = tables() else { return };
         let at = |raw: u32| {
             let store = ObjectStore(ObjectFields::from_pairs(&[
+                (TYPE, 0x9),
                 (PETNUMBER, 42),
                 (BYTES_1, 0),
                 (POWER5, raw),
             ]));
-            let (_, s) = stats_for(Some(&store), Some(&hunter()), Some(&t), no_family());
+            let (_, s) = stats_for(Some((PET, &store)), Some(&hunter()), Some(&t), no_family());
             (s.happiness, s.damage_percentage)
         };
         assert_eq!(at(0), (Some(1), 75.0), "an unhappy pet deals 75%");
@@ -284,7 +285,12 @@ mod tests {
     #[test]
     fn a_warlocks_minion_has_a_ui_and_no_stats() {
         let Some(t) = tables() else { return };
-        let (has_ui, s) = stats_for(Some(&boar()), Some(&warlock()), Some(&t), no_family());
+        let (has_ui, s) = stats_for(
+            Some((PET, &boar())),
+            Some(&warlock()),
+            Some(&t),
+            no_family(),
+        );
         assert!(
             has_ui,
             "the pet number is what HasPetUI's first return reads"
@@ -300,8 +306,16 @@ mod tests {
     #[test]
     fn no_pet_number_means_no_pet_ui() {
         let Some(t) = tables() else { return };
-        let possessed = ObjectStore(ObjectFields::from_pairs(&[(POWER5, 1_000_000)]));
-        let (has_ui, s) = stats_for(Some(&possessed), Some(&hunter()), Some(&t), no_family());
+        let possessed = ObjectStore(ObjectFields::from_pairs(&[
+            (TYPE, 0x9),
+            (POWER5, 1_000_000),
+        ]));
+        let (has_ui, s) = stats_for(
+            Some((PET, &possessed)),
+            Some(&hunter()),
+            Some(&t),
+            no_family(),
+        );
         assert!(!has_ui);
         assert!(!s.hunter_pet);
     }
@@ -311,18 +325,19 @@ mod tests {
     fn loyalty_level_zero_is_nil() {
         let Some(t) = tables() else { return };
         let fresh = ObjectStore(ObjectFields::from_pairs(&[
+            (TYPE, 0x9),
             (PETNUMBER, 42),
             (BYTES_1, 0),
             (POWER5, 1_000_000),
         ]));
-        let (_, s) = stats_for(Some(&fresh), Some(&hunter()), Some(&t), no_family());
+        let (_, s) = stats_for(Some((PET, &fresh)), Some(&hunter()), Some(&t), no_family());
         assert_eq!(s.loyalty, None);
         assert_eq!(s.happiness, Some(3), "…but happiness still answers");
     }
 
     #[test]
     fn absent_dbc_data_degrades_to_the_failure_numbers() {
-        let (has_ui, s) = stats_for(Some(&boar()), Some(&hunter()), None, no_family());
+        let (has_ui, s) = stats_for(Some((PET, &boar())), Some(&hunter()), None, no_family());
         assert!(has_ui && s.hunter_pet);
         assert_eq!(s.happiness, None);
         assert_eq!((s.damage_percentage, s.loyalty_rate), (100.0, 0.0));
@@ -400,8 +415,8 @@ mod tests {
             family_for(Some(&pet), &names, Some(&t)),
             (
                 Some("Imp".into()),
-                // Rows 15 (Felhunter) and 23 (Imp) ship this placeholder; the stable, the
-                // column's only reader, never shows it for a warlock.
+                // Rows 15 (Felhunter) and 23 (Imp) ship this placeholder, which `GetPetIcon`'s
+                // gate keeps from a warlock.
                 Some("Interface\\Icons\\Ability_Druid_CatForm".into()),
                 Vec::new()
             )
@@ -422,36 +437,40 @@ mod tests {
         assert_eq!(family_for(Some(&boar()), &names, None), no_family());
     }
 
-    /// A boar under a non-hunter (family 5, food mask 63) is the one case that shows the split, as
-    /// every warlock minion family ships mask 0.
+    /// A boar's icon and diet, as its family row (5, food mask 63) has them, answer for a hunter
+    /// whose charm, else summon, is that boar, and for nobody else (`0x4beb3d`, `0x4bea4e`).
     #[test]
-    fn a_charmed_beast_keeps_its_family_word_and_loses_its_diet() {
-        let Some(t) = tables() else { return };
+    fn only_a_hunters_own_pet_has_an_icon_and_a_diet() {
+        let icon = Some(String::from("Interface\\Icons\\Ability_Hunter_Pet_Boar"));
         let boar_diet: Vec<String> = ["Meat", "Fish", "Cheese", "Bread", "Fungus", "Fruit"]
             .map(String::from)
             .to_vec();
-        let (_, s) = stats_for(
-            Some(&boar()),
-            Some(&warlock()),
-            Some(&t),
-            (Some("Boar".into()), None, boar_diet.clone()),
-        );
-        assert!(!s.hunter_pet);
-        assert!(
-            s.food_types.is_empty(),
-            "…but the diet shares 0x6116e0 with the stats"
-        );
-        assert_eq!(s.loyalty, None, "…as does the hunter machinery");
-        assert_eq!(s.happiness, None);
-
-        // Under a hunter it gets both.
-        let (_, s) = stats_for(
-            Some(&boar()),
-            Some(&hunter()),
-            Some(&t),
-            (Some("Boar".into()), None, boar_diet.clone()),
-        );
-        assert_eq!(s.food_types, boar_diet);
+        let under = |me: &ObjectStore| {
+            let family = (Some("Boar".into()), icon.clone(), boar_diet.clone());
+            stats_for(Some((PET, &boar())), Some(me), None, family)
+        };
+        let with = |pairs: &[(u16, u32)]| {
+            let mut me = hunter();
+            me.0.merge(ObjectFields::from_pairs(pairs));
+            me
+        };
+        for (me, whose) in [
+            (hunter(), "the summon"),
+            (with(&[(CHARM, PET as u32), (SUMMON, 0)]), "the charm"),
+        ] {
+            let (has_ui, s) = under(&me);
+            assert!(has_ui && s.hunter_pet, "{whose}");
+            assert_eq!((s.icon, s.food_types), (icon.clone(), boar_diet.clone()));
+        }
+        for (me, whose) in [
+            (warlock(), "a warlock's"),
+            (with(&[(SUMMON, 0)]), "a bar that outlives its pet"),
+            (with(&[(CHARM, 0x2b)]), "a charm goes before the summon"),
+        ] {
+            let (has_ui, s) = under(&me);
+            assert!(has_ui, "{whose}: the pet number alone");
+            assert_eq!(s, PetStats::default(), "{whose}");
+        }
     }
 
     #[test]
