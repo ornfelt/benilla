@@ -157,12 +157,43 @@ pub(crate) mod move_flags {
 /// reference's per-frame step changes with the frame rate.
 const STRAFE_BLEND_RATE: f32 = 17.26;
 
-/// Ease the rendered yaw toward `aim + offset` through the aim-relative offset, which swings round
-/// the front where the absolute shortest arc ties at the ±90° strafe flip.
+/// The gap (radians) the strafing body closes at the client's own quarter a frame, too small to
+/// see. A quarter step stops a few bits short of the side, so a later left-right flip goes round
+/// the front; a bigger one can land on it, where the half-turn ties and the body sticks.
+const STRAFE_SETTLE: f32 = 1e-4;
+
+/// One frame of the strafing body's turn toward `aim + offset` (`0x60809a` to `0x608239`): a step
+/// along the shortest arc, then anything past 90° off the aim taken back, which strafing does not
+/// skip. When the aim turns toward the new side across a left-right flip, each step starts round
+/// the back and is taken back, so the body keeps its old side: the moonwalk. Once the aim stops,
+/// the last bit of the half-turn decides, so the sums round only where the client stores a float.
 pub(crate) fn ease_strafe_yaw(current_yaw: f32, aim: f32, offset: f32, dt: f32) -> f32 {
-    let cur = super::wrap_pi(current_yaw - aim);
-    let eased = cur + (offset - cur) * (1.0 - (-STRAFE_BLEND_RATE * dt).exp());
-    super::wrap_pi(aim + eased)
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    let aim = f64::from(aim.rem_euclid(TAU));
+    let current = f64::from(current_yaw);
+    let gap = wrap_stored(aim - current + f64::from(offset));
+    let step = |rate: f32| wrap_stored(f64::from(gap) * f64::from(rate) + current);
+    let quarter = step(0.25);
+    let behind = wrap_stored(aim - f64::from(quarter));
+    if behind.abs() > FRAC_PI_2 {
+        let excess = (behind.abs() - FRAC_PI_2).copysign(behind);
+        return wrap_stored(f64::from(excess) + f64::from(quarter));
+    }
+    if gap.abs() < STRAFE_SETTLE {
+        return quarter;
+    }
+    step(1.0 - (-STRAFE_BLEND_RATE * dt).exp())
+}
+
+/// `0x6084f0`: a stored float wrapped to ±π, a half turn of either sign kept as it is.
+fn wrap_stored(angle: f64) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let angle = angle as f32;
+    if angle.abs() <= PI {
+        return angle;
+    }
+    let half = f64::from(PI.copysign(angle));
+    ((f64::from(angle) + half) % f64::from(TAU) - half) as f32
 }
 
 /// The strafe body heading's offset from the aim (`0x607ed0`): ±π/2, ±π/4 with forward or back,

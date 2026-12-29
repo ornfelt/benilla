@@ -8,12 +8,12 @@ use super::{Player, STATIONARY_CHASE_RATE};
 
 /// Advances `model_yaw` one frame and returns the animation's view of the move flags (the wire
 /// keeps the real key flags). Strafing eases the body toward `face_yaw ± 90°` (`± 45°` diagonal,
-/// mirrored backpedaling) by a quarter of the gap a frame in aim-relative offset space, so a
-/// left-right flip swings round the front. Moving forward or back or airborne (`flags & 0x2003`),
-/// or swimming, snaps it to the aim; standing runs the frozen chase (`0x6081bf`), holding the 90°
-/// ceiling while the aim is steered, then sweeping onto it at 8× the turn rate. The swim pitch is
-/// applied at the transform write (`0x60a110`). The turn-in-place shuffle keys on the body's own
-/// rotation (chase-step bits `0x800`/`0x1000`), not the turn keys, so a deck's turn never shuffles.
+/// mirrored backpedaling) along the shortest arc and never past 90° ([`ease_strafe_yaw`]). Moving
+/// forward or back or airborne (`flags & 0x2003`), or swimming, snaps it to the aim; standing runs
+/// the frozen chase (`0x6081bf`), holding the 90° ceiling while the aim is steered, then sweeping
+/// onto it at 8× the turn rate. The swim pitch is applied at the transform write (`0x60a110`). The
+/// turn-in-place shuffle keys on the body's own rotation (chase-step bits `0x800`/`0x1000`), not
+/// the turn keys, so a deck's turn never shuffles.
 pub(super) fn drive_body_heading(
     player: &mut Player,
     move_flags_now: u32,
