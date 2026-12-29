@@ -199,8 +199,9 @@ fn catmull_rom(pts: &[[f32; 3]], i: usize, u: f32) -> ([f32; 3], [f32; 3]) {
     (pos, dir)
 }
 
-/// The [`Spline`] for one `SMSG_MONSTER_MOVE` along `path` (`[start, …, endpoint]`), or `None`
-/// for a stop, a zero duration or a path under two points.
+/// The [`Spline`] for one `SMSG_MONSTER_MOVE` along `path`, which starts where the unit stands and
+/// is timed ([`super::path_start`]), or `None` for a stop, a zero duration or a path under two
+/// points.
 pub(in crate::net) fn monster_move_spline(
     path: Vec<[f32; 3]>,
     spline_id: u32,
@@ -226,32 +227,6 @@ pub(in crate::net) fn monster_move_spline(
         deck,
         final_facing,
     })
-}
-
-/// A monster move's stop (type 1) 3 yd or more from where its unit stands, as the path the
-/// reference runs it as: the squared distance against `[0x80c5bc]` = 9.0 (`0x6019be`), then one
-/// leg from the unit to the stop point (`0x601aca`-`0x601b68`) at 4× the unit's run speed
-/// (`[0x80306c]` at `0x601f49`), over `len / speed · 1000` ms, rounded and at least 1
-/// (`0x601f9d`-`0x601fcc`). `None` for a nearer stop, which leaves the unit where it stands
-/// (`0x6019df` → `0x618750`), and for a speed of 2^-20 or less (`[0x8026bc]` at `0x601f8c`).
-pub(in crate::net) fn far_stop(
-    from: [f32; 3],
-    to: [f32; 3],
-    run: f32,
-) -> Option<(Vec<[f32; 3]>, u32)> {
-    let d = [0, 1, 2].map(|i| f64::from(to[i]) - f64::from(from[i]));
-    let squared = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-    if squared.is_nan() || squared < 9.0 {
-        return None; // NaN included: `0x6019ca` reads it as near
-    }
-    let speed = f64::from(run) * 4.0;
-    if speed.is_nan() || speed <= f64::from(2.0f32.powi(-20)) {
-        return None;
-    }
-    // Stored as a float before the integer store (`0x601fac`-`0x601fb2`).
-    let ms = ((squared.sqrt() / speed * 1000.0) as f32).round_ties_even();
-    let duration = if ms <= 1.0 { 1 } else { ms as u32 };
-    Some((vec![from, to], duration))
 }
 
 /// The [`Spline`] a unit is already riding in its create block, back-dated by
@@ -355,8 +330,8 @@ pub(in crate::net) fn trace_create_spline(guid: u64, spline: Option<&CreateSplin
     );
 }
 
-/// One `mmv` trace line per `SMSG_MONSTER_MOVE`: the jump to the new path's start, `xy` the
-/// desync and `z` only our terrain against the wire's.
+/// One `mmv` trace line per `SMSG_MONSTER_MOVE`: how far the unit stands from the start the packet
+/// names, `xy` the desync and `z` only our terrain against the wire's.
 pub(in crate::net) fn trace_move_snap(
     guid: u64,
     from: Option<[f32; 3]>,

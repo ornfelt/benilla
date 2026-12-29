@@ -654,6 +654,11 @@ pub(crate) fn on_deck(
     )
 }
 
+/// A world position in a deck's frame, raw WoW coords: [`on_deck`]'s inverse.
+pub(crate) fn off_the_world(deck: &Transform, world: Vec3) -> [f32; 3] {
+    benilla_assets::coords::bevy_to_wow(deck.rotation.inverse() * (world - deck.translation))
+}
+
 /// Carry each observed rider with its transport's this-frame pose, after [`tick_transports`], and
 /// refresh [`RemoteMotion`]'s WoW pose to match: the deck moves in frame time, and a rider's
 /// position follows it at every read ([`on_deck`]); its packet seats it inside the handler. A

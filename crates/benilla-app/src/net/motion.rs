@@ -9,6 +9,7 @@ use bevy::prelude::*;
 
 mod facing;
 mod modes;
+mod path_start;
 mod relay;
 mod remote;
 pub(crate) mod spline;
@@ -21,6 +22,7 @@ pub(crate) use facing::FacingStep;
 pub(in crate::net) use facing::{resolve_facing, set_raw_facing, smoothed};
 pub(crate) use modes::UnitMoveModes;
 pub(in crate::net) use modes::ROOT_APPLY_WIPE;
+pub(in crate::net) use path_start::{duration_ms, far_stop, from_where_it_stands};
 pub(crate) use relay::{PendingMove, RelayMove};
 pub(crate) use remote::jump_seed;
 #[cfg(test)]
@@ -32,7 +34,7 @@ pub(super) use remote::{drain_pending_moves, extrapolate_remote_units};
 pub(crate) use remote::{FallHeight, MoveTick, RemoteMotion};
 pub(crate) use spline::grounded_y;
 pub(super) use spline::{
-    create_spline, far_stop, ground_clamp_creatures, mark_swimming_creatures, monster_move_spline,
+    create_spline, ground_clamp_creatures, mark_swimming_creatures, monster_move_spline,
     ridden_create_path, sample_splines, snap_from_three_yards, trace_create_spline,
     trace_move_snap,
 };
