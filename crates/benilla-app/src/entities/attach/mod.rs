@@ -131,7 +131,7 @@ fn setup_skinned_instance(
             // Table full: static bind-pose parts until `heal_rig_starved` rebuilds with a slot.
             commands
                 .entity(entity)
-                .insert(benilla_world::rig_palette::RigStarved);
+                .insert(benilla_world::rig_palette::RigStarved(nbones as u32));
             0
         }
     };
