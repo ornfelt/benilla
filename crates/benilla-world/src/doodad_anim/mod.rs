@@ -675,7 +675,12 @@ impl Plugin for DoodadAnimPlugin {
                 .chain()
                 .before(AnimationSystems),
         );
-        app.add_systems(Update, lazy::reap_parked_rigs);
+        // After the park, whose commands carry the mesh a part had: a reap between them would be
+        // undone by the old handle.
+        app.add_systems(
+            Update,
+            lazy::reap_parked_rigs.after(crate::model_render::park::park_hidden_parts),
+        );
         // `sample_mat_anim` runs before the visibility authority, which composes its value the
         // same frame; the material tick runs after, since its draw gate reads that verdict.
         app.add_systems(

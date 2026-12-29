@@ -1587,7 +1587,7 @@ mod tests {
         let before = roots_of(&app, unit);
         app.world_mut()
             .entity_mut(unit)
-            .insert(benilla_world::rig_palette::RigStarved);
+            .insert(benilla_world::rig_palette::RigStarved(1));
         app.update();
         assert_names_no_dead_root(&app, unit);
         app.world_mut()
@@ -1900,7 +1900,7 @@ mod tests {
         let (mut app, unit, roots, emitters) = mid_cast();
         app.world_mut()
             .entity_mut(unit)
-            .insert(benilla_world::rig_palette::RigStarved);
+            .insert(benilla_world::rig_palette::RigStarved(1));
         app.update();
         assert!(
             !app.world()

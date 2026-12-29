@@ -6,12 +6,17 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
+use crate::model_render::park::ParkedMesh;
 use crate::rig_palette::{RigPalettes, RigSkin};
 
 use super::DoodadAnimHost;
 
 /// Reaping starts below this slot headroom: room for the eager lanes and a stream-in burst.
 pub(crate) const REAP_LOW_WATER: usize = 256;
+
+/// And below this many free bones, the same eighth of the table: a crowd of units runs out of bones
+/// first.
+pub(crate) const REAP_LOW_BONES: u32 = 16_384;
 
 /// Demotions per frame under pressure: enough to outpace a stream-in without a one-frame spike.
 const REAP_PER_FRAME: usize = 64;
@@ -36,17 +41,35 @@ pub(crate) struct SkinnedTwin {
     pub(crate) stat: Handle<Mesh>,
 }
 
-/// The part query both edges rewrite; a part despawned mid-frame is skipped, its host with it.
+/// The part query both edges rewrite; a part despawned mid-frame is skipped, its host with it. A
+/// part hidden for half a second has its mesh in [`ParkedMesh`], and a reaped host's all have.
 pub(super) type TwinParts<'w, 's> = Query<
     'w,
     's,
     (
-        &'static mut Mesh3d,
+        Option<&'static mut Mesh3d>,
+        Option<&'static mut ParkedMesh>,
         &'static mut MeshTag,
         &'static SkinnedTwin,
     ),
     Without<crate::terrain_stream::TerrainCell>,
 >;
+
+/// Put a part on its skinned mesh and `slot`, or for slot 0 on its static one. The two go together:
+/// a skinned mesh under a slot given back draws in the pose of the slot's next owner.
+fn dress(parts: &mut TwinParts, part: Entity, slot: u16) {
+    let Ok((mesh, parked, mut tag, twin)) = parts.get_mut(part) else {
+        return;
+    };
+    let want = if slot == 0 { &twin.stat } else { &twin.skinned };
+    if let Some(mut mesh) = mesh {
+        mesh.0 = want.clone();
+    }
+    if let Some(mut parked) = parked {
+        parked.0 = want.clone();
+    }
+    tag.0 = crate::mesh_tag::with_rig(tag.0, slot);
+}
 
 /// The wake edge: allocate the slot, seed its rows from the pose buffer, then swap the parts, so
 /// the first skinned frame shows the pose the static mesh did. Returns whether the host rigged.
@@ -83,11 +106,7 @@ pub(super) fn promote_lazy_rig(
         },
     );
     for &part in &lazy.parts {
-        let Ok((mut mesh, mut tag, twin)) = parts.get_mut(part) else {
-            continue;
-        };
-        mesh.0 = twin.skinned.clone();
-        tag.0 = crate::mesh_tag::with_rig(tag.0, slot);
+        dress(parts, part, slot);
     }
     true
 }
@@ -95,11 +114,7 @@ pub(super) fn promote_lazy_rig(
 /// The promote's inverse; removing the [`RigSkin`] frees the slot through its hook.
 fn demote_lazy_rig(commands: &mut Commands, root: Entity, lazy: &LazyRig, parts: &mut TwinParts) {
     for &part in &lazy.parts {
-        let Ok((mut mesh, mut tag, twin)) = parts.get_mut(part) else {
-            continue;
-        };
-        mesh.0 = twin.stat.clone();
-        tag.0 = crate::mesh_tag::with_rig(tag.0, 0);
+        dress(parts, part, 0);
     }
     // A host despawned this frame already freed its slot; `entity(root)` would panic.
     commands.queue(move |world: &mut bevy::ecs::world::World| {
@@ -109,8 +124,9 @@ fn demote_lazy_rig(commands: &mut Commands, root: Entity, lazy: &LazyRig, parts:
     });
 }
 
-/// Under [`REAP_LOW_WATER`] headroom, demote up to [`REAP_PER_FRAME`] parked hosts, oldest first;
-/// only hosts this lane promoted, never the eager lanes.
+/// Under [`REAP_LOW_WATER`] slots or [`REAP_LOW_BONES`] bones of headroom, demote up to
+/// [`REAP_PER_FRAME`] parked hosts, oldest first; only hosts this lane promoted, never the eager
+/// lanes.
 pub(super) fn reap_parked_rigs(
     time: Res<Time>,
     palettes: Res<RigPalettes>,
@@ -118,7 +134,7 @@ pub(super) fn reap_parked_rigs(
     mut parts: TwinParts,
     mut commands: Commands,
 ) {
-    if palettes.slot_headroom() >= REAP_LOW_WATER {
+    if palettes.slot_headroom() >= REAP_LOW_WATER && palettes.bone_headroom() >= REAP_LOW_BONES {
         return;
     }
     let now = time.elapsed_secs();
@@ -365,6 +381,95 @@ mod tests {
         app.update();
         app.update();
         assert!(rig_slot(&app, host).is_some(), "the next wake re-rigs");
+    }
+
+    /// A banner reaped while hidden, its mesh put away by then, comes back on its static mesh and no
+    /// slot, not skinned to the creature that took the slot it gave back.
+    #[test]
+    fn a_reaped_part_whose_mesh_was_parked_never_draws_with_the_slots_next_owner() {
+        use crate::model_render::park::park_hidden_parts;
+        let mut app = app();
+        app.add_systems(Update, park_hidden_parts.before(reap_parked_rigs));
+        let (host, part) = lazy_host(&mut app, true);
+        app.world_mut().entity_mut(part).insert((
+            crate::model_render::ModelPart {
+                kind: crate::model_render::ModelKind::Doodad,
+                blend: benilla_formats::ModelBlend::Opaque,
+            },
+            InheritedVisibility::VISIBLE,
+        ));
+        app.update();
+        app.update(); // the second drawn frame promotes
+        let slot = rig_slot(&app, host).expect("drawn ⇒ rigged");
+        let show = |app: &mut App, on: bool| {
+            let (vis, inherited) = match on {
+                true => (Visibility::Inherited, InheritedVisibility::VISIBLE),
+                false => (Visibility::Hidden, InheritedVisibility::HIDDEN),
+            };
+            app.world_mut().entity_mut(part).insert((vis, inherited));
+        };
+
+        show(&mut app, false);
+        for _ in 0..40 {
+            app.update();
+        }
+        assert!(app.world().entity(part).contains::<ParkedMesh>());
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(
+                REAP_MIN_PARKED_SECS + 1.0,
+            ));
+        // A crowd fills every slot: it takes the reaped one too, so the banner cannot rig again.
+        let mut crowd: Vec<RigSkin> = Vec::new();
+        for _ in 0..3 {
+            let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
+            crowd.extend(std::iter::from_fn(|| {
+                RigSkin::allocate_bones(&mut palettes, 1, Handle::default())
+            }));
+            app.update();
+        }
+        assert_eq!(rig_slot(&app, host), None, "reaped");
+        assert!(crowd.iter().any(|r| r.slot == slot), "and handed on");
+
+        show(&mut app, true);
+        app.update();
+        let (mesh, tag_rig) = part_state(&mut app, part);
+        let stat = app
+            .world()
+            .entity(part)
+            .get::<SkinnedTwin>()
+            .unwrap()
+            .stat
+            .clone();
+        assert_eq!((mesh, tag_rig), (stat, 0));
+    }
+
+    /// A crowd of units takes the bones long before the slots: that is pressure too.
+    #[test]
+    fn a_table_short_of_bones_alone_reaps_the_parked() {
+        let mut app = app();
+        let (host, part) = lazy_host(&mut app, true);
+        app.update();
+        app.update(); // the second drawn frame promotes
+        *app.world_mut()
+            .entity_mut(part)
+            .get_mut::<Visibility>()
+            .unwrap() = Visibility::Hidden;
+        app.update();
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(
+                REAP_MIN_PARKED_SECS + 1.0,
+            ));
+        let _crowd = {
+            let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
+            let bones = palettes.bone_headroom() - (REAP_LOW_BONES - 1);
+            RigSkin::allocate_bones(&mut palettes, bones, Handle::default()).expect("room")
+        };
+        assert!(app.world().resource::<RigPalettes>().slot_headroom() >= REAP_LOW_WATER);
+        app.update();
+        app.update(); // the queued removal applies
+        assert_eq!(rig_slot(&app, host), None);
     }
 
     #[test]
