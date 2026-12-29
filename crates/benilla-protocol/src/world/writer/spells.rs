@@ -23,6 +23,12 @@ impl WorldWriter {
         self.send(opcode::CMSG_CANCEL_AURA, &messages::cancel_aura(spell_id))
     }
 
+    /// `CMSG_CANCEL_GROWTH_AURA`, no body (`0x60b200`): our character has no room for the size it
+    /// was given. vmangos takes it and does nothing (`SpellHandler.cpp:434`).
+    pub fn cancel_growth_aura(&mut self) -> Result<()> {
+        self.send(opcode::CMSG_CANCEL_GROWTH_AURA, &[])
+    }
+
     /// `CMSG_CAST_SPELL` at a GameObject: the open-lock cast on a chest, vein or herb. The server
     /// checks the skill, and a chest answers with its loot.
     pub fn cast_spell_gameobject(&mut self, spell_id: u32, go_guid: u64) -> Result<()> {

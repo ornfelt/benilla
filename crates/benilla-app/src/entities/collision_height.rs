@@ -107,6 +107,27 @@ pub(crate) fn collision_body_for(
     }
 }
 
+/// The height and half-width a unit about to grow to `scale` is tested for room with (`0x617460`):
+/// its new size, the half-width capped so that the foot rises no higher than the scale.
+pub(crate) fn room_to_grow(
+    creatures: Option<&Creatures>,
+    display_id: Option<u32>,
+    scale: f32,
+) -> (f32, f32) {
+    let row = creatures.zip(display_id);
+    let s = prism_scale(scale, row.and_then(|(c, id)| c.catalog.display_scale(id)));
+    let width = row
+        .and_then(|(c, id)| c.collision_width(id))
+        .filter(|w| *w > 0.0)
+        .unwrap_or(2.0 * crate::player::CAPSULE_RADIUS);
+    let height = row
+        .and_then(|(c, id)| c.collision_height(id))
+        .filter(|h| *h > 0.0)
+        .unwrap_or(crate::player::DEFAULT_COLLISION_HEIGHT);
+    let (radius, height) = benilla_collision::mover::turn_clamp(width, height, s);
+    (height, radius)
+}
+
 /// `k = max(SCALE_X, CreatureDisplayInfo.creatureModelScale)`; an unresolved display or a `0`
 /// column (3 shipped rows) leaves `SCALE_X` alone. Never 0, at which every depth line collapses.
 fn prism_scale(scale: f32, display_scale: Option<f32>) -> f32 {
