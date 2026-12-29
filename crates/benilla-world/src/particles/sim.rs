@@ -196,6 +196,8 @@ pub(crate) struct SceneGates<'w, 's> {
     view: Res<'w, crate::view::ViewDistance>,
     exterior_windows: Res<'w, crate::wmo_portal::ExteriorWindows>,
     camera_claim: Res<'w, crate::wmo_portal::CameraInteriorClaim>,
+    /// Absent in an app that builds none, which hides nothing.
+    horizon: Option<Res<'w, crate::horizon::Horizon>>,
     portals: Query<'w, 's, &'static crate::wmo_portal::WmoPortalInstance>,
     /// Buildings streamed in this frame, which can change a room admit.
     new_portals: Query<'w, 's, (), Changed<crate::wmo_portal::WmoPortalInstance>>,
@@ -207,6 +209,7 @@ impl SceneGates<'_, '_> {
         self.view.is_changed()
             || self.exterior_windows.is_changed()
             || self.camera_claim.is_changed()
+            || self.horizon.as_ref().is_some_and(|h| h.is_changed())
             || !self.new_portals.is_empty()
     }
 
@@ -221,6 +224,21 @@ impl SceneGates<'_, '_> {
             crate::exterior_cull::ExteriorGate::build(&self.exterior_windows, cam),
             self.camera_claim.0.map(|c| c.room.instance),
         )
+    }
+
+    /// The exterior term: inside a window that shows the outside, and not behind the terrain
+    /// horizon.
+    pub(crate) fn exterior_admits(
+        &self,
+        fade: &EmitterFade,
+        gate: &crate::exterior_cull::ExteriorGate,
+        camera_instance: Option<Entity>,
+    ) -> bool {
+        fade.exterior_admitted(gate, camera_instance)
+            && !self
+                .horizon
+                .as_ref()
+                .is_some_and(|h| fade.behind_horizon(h, camera_instance))
     }
 
     /// The room term: does the emitter's live placement admit its room?
@@ -523,7 +541,7 @@ pub(super) fn simulate_particles(
                     false,
                 ),
                 // From inside a WMO, a doodad outside is not in the worklist.
-                f.exterior_admitted(&exterior_gate, camera_instance),
+                gates.exterior_admits(f, &exterior_gate, camera_instance),
                 // The window admits a whole building, not the sealed room the prop stands in.
                 gates.room_admits(f),
             );
