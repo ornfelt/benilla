@@ -20,6 +20,21 @@ impl Player {
         }
     }
 
+    /// The arc after its rise met a ceiling, as `0x633220` leaves the reference body: no launch
+    /// speed, the fall clock and the launch height restarted at the strike, FALLINGFAR on. Returns
+    /// the ms fallen since the strike.
+    pub(super) fn strike_head(&mut self, now: f32) -> u32 {
+        let fall = &self.ref_body.st;
+        let ms = fall.f78.max(0);
+        self.jump_zspeed = 0.0;
+        self.fall_start_y = fall.f7c;
+        if self.airborne_since.is_some() {
+            self.airborne_since = Some(now - ms as f32 / 1000.0);
+            self.fall_far = true;
+        }
+        ms as u32
+    }
+
     /// Advances the arc; call once per non-swim frame, after the mover wrote `pos` and `vel_y`.
     /// `launch_y` is the pre-step feet Y, the true takeoff height.
     ///

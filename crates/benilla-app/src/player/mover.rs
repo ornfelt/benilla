@@ -764,6 +764,7 @@ fn resolve_passes(
         out.gated = r.gated;
         out.started_fall |= r.started_fall;
         out.landed |= r.landed;
+        out.head_strike = r.head_strike.or(out.head_strike);
         out.speed_changed |= r.speed_changed;
         out.substeps += r.substeps;
         out.cache_misses += r.cache_misses;
@@ -1008,6 +1009,7 @@ pub(super) fn resolve_reference(
     body.walk = [walk[0], walk[1]];
     let r = resolve_passes(body, &mut q, disp, ms);
     player.pos = wow_to_bevy(body.st.pos);
+    player.head_strike = r.head_strike;
     let ground = r
         .ground_record
         .and_then(|i| q.facets.owners.get(i).copied())
@@ -3078,6 +3080,171 @@ mod tests {
         assert!(falling, "with FALLING on, as the teleport's restarted fall");
         let (y, _) = drop(benilla_world::terrain_stream::TerrainResidency::one_object());
         assert!(y < 45.0, "a one-object map gates nothing: {y}");
+    }
+
+    /// A map object not loaded yet fails the player's query as it does a creature's (`0x6aaab0`): a
+    /// walk stops short of its box, a jump into it hangs, and both go on once it has loaded.
+    #[test]
+    fn a_building_not_loaded_yet_stops_the_player_until_it_is() {
+        // Bevy x < 0 is WoW y > 0: the building fills the floor's western half.
+        let building = [[-10.0, 0.0, -5.0], [10.0, 20.0, 60.0]];
+        let residency =
+            benilla_world::terrain_stream::TerrainResidency::with_unready_map_objects([building]);
+        let mut app = world_with_edge(residency);
+        let run = |app: &mut App, from: f32, jump: bool| {
+            app.world_mut()
+                .run_system_once(move |world: benilla_world::collision::WorldCollision| {
+                    let mut player = standing(Player {
+                        pos: Vec3::new(from, 0.0, -1.0),
+                        ..Default::default()
+                    });
+                    frame(&world, &mut player, Vec3::ZERO, false);
+                    let mut gated = 0;
+                    for i in 0..120 {
+                        let at = player.pos;
+                        if frame(&world, &mut player, Vec3::NEG_X, jump && i == 0).gated {
+                            gated += 1;
+                            assert_eq!(player.pos, at, "a refused frame moves nothing");
+                        }
+                    }
+                    (player.pos, gated)
+                })
+                .unwrap()
+        };
+        let (walked, gated) = run(&mut app, 5.0, false);
+        assert!(walked.x > 0.0 && gated > 60, "{walked:?}, {gated} refused");
+        let (hung, gated) = run(&mut app, 2.5, true);
+        assert!(hung.x > 0.0 && gated > 60, "{hung:?}, {gated} refused");
+        assert!(hung.y > 0.5, "the jump hangs in the air: {hung:?}");
+        app.world_mut()
+            .remove_resource::<benilla_world::terrain_stream::TerrainResidency>();
+        let (free, gated) = run(&mut app, 5.0, false);
+        assert!(free.x < -5.0 && gated == 0, "loaded: {free:?}");
+    }
+
+    /// A jump into a ceiling drops from rest there (`0x633220`), and the stream says so: the jump,
+    /// `CMSG_MOVE_FALL_RESET` at the strike with no launch speed or fall clock, then a landing whose
+    /// clock counts from the strike. Under open sky the same jump sends no reset.
+    #[test]
+    fn a_jump_into_a_ceiling_reports_the_fall_it_restarts() {
+        use crate::net::{ClientCommand, MoveKind};
+        use crate::player::{flags, input, movement_net};
+        const CEILING: f32 = 2.8;
+        // Wound to face down.
+        let ceiling = (
+            vec![
+                Vec3::new(-20.0, CEILING, -3.0),
+                Vec3::new(20.0, CEILING, -3.0),
+                Vec3::new(20.0, CEILING, 3.0),
+                Vec3::new(-20.0, CEILING, 3.0),
+            ],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        let jump = |extra: &[(Vec<Vec3>, Vec<[u32; 3]>)]| {
+            let (mut app, _) = world_from_profile_and(&[(-20.0, 0.0), (20.0, 0.0)], extra);
+            app.world_mut()
+                .run_system_once(|world: benilla_world::collision::WorldCollision| {
+                    let (tx, rx) = crossbeam_channel::unbounded();
+                    let mut player = standing(Player {
+                        pos: Vec3::new(0.0, 0.0, -1.0),
+                        ..Default::default()
+                    });
+                    frame(&world, &mut player, Vec3::ZERO, false);
+                    player.last_pos = benilla_assets::coords::bevy_to_wow(player.pos);
+                    let axes = input::MoveAxes {
+                        fwd: 0,
+                        side: 0,
+                        mouselook: false,
+                        turning: false,
+                        translating: false,
+                        strafe_left: false,
+                        strafe_right: false,
+                        turn_left: false,
+                        turn_right: false,
+                    };
+                    for i in 0..70 {
+                        let now = 10.0 + i as f32 / 60.0;
+                        let launch_y = player.pos.y;
+                        let o = frame(&world, &mut player, Vec3::ZERO, i == 0);
+                        let airborne = !o.grounded || o.jumped;
+                        let f = flags::this_frame(
+                            &mut player,
+                            &axes,
+                            None,
+                            airborne,
+                            o.jumped,
+                            false,
+                            false,
+                            true,
+                            true,
+                            now,
+                            launch_y,
+                        );
+                        movement_net::stream_self_movement(
+                            &tx,
+                            &mut player,
+                            f.wire,
+                            0.0,
+                            movement_net::ArcEdges {
+                                jumped: o.jumped,
+                                wire_launch: false,
+                                air_nudged: false,
+                                landed: f.landed,
+                                fall_time: f.fall_time,
+                            },
+                            now,
+                            &[],
+                            None,
+                            None,
+                            movement_net::SkipClock {
+                                dt: 1.0 / 60.0,
+                                held: false,
+                                gated: o.gated,
+                                mover: None,
+                                input_owned: true,
+                            },
+                        );
+                    }
+                    rx.try_iter()
+                        .filter_map(|c| match c {
+                            ClientCommand::Move {
+                                kind,
+                                flags,
+                                pos,
+                                fall_time,
+                                jump,
+                                ..
+                            } if kind != MoveKind::Heartbeat => {
+                                Some((kind, flags, pos[2], fall_time, jump.map(|j| j.zspeed)))
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap()
+        };
+        let open = jump(&[]);
+        let kinds: Vec<_> = open.iter().map(|m| m.0).collect();
+        assert_eq!(kinds, [MoveKind::Jump, MoveKind::FallLand]);
+
+        let struck = jump(&[ceiling]);
+        let kinds: Vec<_> = struck.iter().map(|m| m.0).collect();
+        assert_eq!(
+            kinds,
+            [MoveKind::Jump, MoveKind::FallReset, MoveKind::FallLand]
+        );
+        assert_eq!(struck[0].4, Some(-JUMP_SPEED), "the launch goes out whole");
+        let (_, flags, z, fall_time, zspeed) = struck[1];
+        let fall = crate::creature_anim::move_flags::FALLING
+            | crate::creature_anim::move_flags::FALLING_FAR;
+        assert_eq!(flags & fall, fall, "a far fall: {flags:#x}");
+        assert_eq!((fall_time, zspeed.map(f32::abs)), (0, Some(0.0)));
+        let height = crate::player::DEFAULT_COLLISION_HEIGHT;
+        assert!((z - (CEILING - height)).abs() < 0.05, "at the strike: {z}");
+        // Falling `z` from rest.
+        let ms = (2.0 * z / GRAVITY).sqrt() * 1000.0;
+        let landed = struck[2].3 as f32;
+        assert!((landed - ms).abs() < 35.0, "{landed} ms, want {ms}");
     }
 
     /// The air nudge is a command ahead of the substep loop (`0x7c6afc`): pressed during a hang it
