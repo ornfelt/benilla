@@ -34,6 +34,8 @@ pub(crate) struct RemoteMotion {
     /// ([`FallHeight::airborne`]); `None` on the ground. On landing, its drop to the landing is
     /// the fall height that gates the grunt and dust puff.
     pub(crate) fall_start: Option<FallHeight>,
+    /// This arc's launch and clock as the last applied move gave them; zero on the ground.
+    pub(crate) arc: FallArc,
     /// Not-yet-due relayed moves by fire-time, the reference's `CMovement+0x150` queue.
     pub(crate) pending: std::collections::VecDeque<PendingMove>,
     pub(crate) relay: RelayChain,
@@ -48,6 +50,27 @@ pub(crate) struct RemoteMotion {
     /// The mover's reference body between moves ([`RemoteBody`]); `None` until a step builds it
     /// from the last applied move.
     pub(crate) body: Option<RemoteBody>,
+}
+
+/// What an airborne status puts on its mover's arc besides the start height (`0x7c6490`): the
+/// launch speed `+0xa0`, down-positive, and the fall clock `+0x78`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct FallArc {
+    pub(crate) zspeed: f32,
+    pub(crate) ms: u32,
+}
+
+impl FallArc {
+    /// The arc of a status with the word `flags`; none on the ground.
+    pub(crate) fn of(flags: u32, jump: Option<JumpInfo>, fall_time: u32) -> Self {
+        if flags & move_flags::FALLING == 0 {
+            return Self::default();
+        }
+        Self {
+            zspeed: jump.map_or(0.0, |j| j.zspeed),
+            ms: fall_time,
+        }
+    }
 }
 
 /// A relayed pose's height in both frames its packet carries: the world's, and the deck's while
@@ -365,6 +388,7 @@ pub(in crate::net) fn apply_move(
     rm.pitch = ev.pitch;
     rm.vertical_velocity = vertical_velocity;
     rm.jump_xy_vel = jump_xy_vel;
+    rm.arc = FallArc::of(ev.flags, ev.jump, ev.fall_time);
     rm.last_apply_ms = now_ms;
     rm.last_apply_pos = ev.position;
     // The move re-seeds the mover's reference body ([`reckon`] rebuilds it from the move).
@@ -576,9 +600,9 @@ pub(in crate::net) fn reckon(
     }
 }
 
-/// A remote mover's reference body as its last applied move leaves it: the pose and flags, a fall
-/// re-seeded at the current height with the arc's current vertical speed (`+0xa0`, up negative;
-/// the same parabola as the packet's own launch and fall time), and its frozen horizontal.
+/// A remote mover's reference body as its last applied move leaves it: the pose and flags, a
+/// fall's launch speed, clock and start height as `0x7c6490` stores them, by which the body
+/// latches falling far (`0x633240`), and its frozen horizontal.
 fn body_from_move(rm: &RemoteMotion) -> benilla_collision::assemble::Body {
     let mut body = benilla_collision::assemble::Body::default();
     body.st.pos = rm.wow_pos;
@@ -587,9 +611,9 @@ fn body_from_move(rm: &RemoteMotion) -> benilla_collision::assemble::Body {
     if rm.flags & move_flags::FALLING != 0 {
         // The wire's falling-far bit rides with the fall (`0x4000`, set by `0x633240`).
         body.st.flags = rm.flags & (move_flags::FALLING | 0x4000);
-        body.st.fa0 = -rm.vertical_velocity;
-        body.st.f78 = 0;
-        body.st.f7c = rm.wow_pos[2];
+        body.st.fa0 = rm.arc.zspeed;
+        body.st.f78 = rm.arc.ms as i32;
+        body.st.f7c = rm.fall_start.map_or(rm.wow_pos[2], |f| f.world_z);
         let speed = rm.jump_xy_vel[0].hypot(rm.jump_xy_vel[1]);
         body.st.f84 = speed;
         if speed > 0.0 {
@@ -633,13 +657,16 @@ pub(in crate::net) fn catch_up(
     owner: crate::player::MoverOwner,
     riding: bool,
     world: Option<&MoverWorld>,
+    landings: &mut MessageWriter<crate::creature_anim::HardLanding>,
 ) -> bool {
     if late_ms <= 0.0 || rm.flags & move_flags::ANY_MOVE == 0 || riding {
         return false;
     }
     let late = std::time::Duration::from_secs_f64(late_ms / 1000.0);
     let step = reckon(e, rm, speeds, modes, owner, false, late, world);
-    rm.body = step.body;
+    if let Some(descent) = rm.keep_step(&step) {
+        landings.write(crate::creature_anim::HardLanding { entity: e, descent });
+    }
     rm.wow_pos = step.pos;
     rm.orientation = step.orientation;
     rm.vertical_velocity = step.vertical_velocity;
@@ -658,6 +685,7 @@ pub(in crate::net) fn extrapolate_remote_units(
     // The units a charmed mover's `0x5fa550` follows its charm chain through.
     units: Query<&crate::net::ObjectStore>,
     index: Option<Res<crate::net::GuidIndex>>,
+    mut landings: MessageWriter<crate::creature_anim::HardLanding>,
     // The runaway watch's last reported silent second per mover.
     mut warned: Local<bevy::platform::collections::HashMap<Entity, u32>>,
     // When each mover last wrote a `rem` line.
@@ -721,15 +749,18 @@ pub(in crate::net) fn extrapolate_remote_units(
         let owner = owner_of(store, |guid| {
             units.get(*index.as_deref()?.0.get(&guid)?).ok()
         });
+        let reckoned = reckon(e, &rm, s, modes, owner, riding, step, Some(&world));
+        if let Some(descent) = rm.keep_step(&reckoned) {
+            landings.write(crate::creature_anim::HardLanding { entity: e, descent });
+        }
         let Reckoned {
             mut pos,
             mut orientation,
             vertical_velocity,
             speed,
             held,
-            body,
-        } = reckon(e, &rm, s, modes, owner, riding, step, Some(&world));
-        rm.body = body;
+            ..
+        } = reckoned;
         // The pre-fire reconcile toward the queued head, facing (armed by `0x619030`) and position
         // (`0x619090`); a teleport arms neither (`@0x61904b`, `@0x6190bb`).
         if let Some(ev) = rm.pending.front() {
@@ -879,6 +910,37 @@ pub(in crate::net) fn fall_arc_step(
 }
 
 impl RemoteMotion {
+    /// Keeps a step's body and gives the word what the body's fall did in it, the reference's
+    /// mover having the one word `+0x40`: a landing clears FALLING and FALLING_FAR (`0x7c6290`), a
+    /// walk that lost its floor sets FALLING (`0x7c61f0`), the latch FALLING_FAR (`0x633240`). The
+    /// next applied move's merge overrides it (`0x618de7`). Returns a landing's drop: the substep
+    /// that lands runs the landing hook (`0x634260` → `0x61a820` → `0x602d00`), so the landing
+    /// packet, meeting a grounded word, does not.
+    fn keep_step(&mut self, step: &Reckoned) -> Option<f32> {
+        const FALL: u32 = move_flags::FALLING | move_flags::FALLING_FAR;
+        self.body = step.body;
+        let st = step.body?.body.st;
+        let was = self.flags & move_flags::FALLING != 0;
+        let falls = st.flags & move_flags::FALLING != 0;
+        self.flags = (self.flags & !FALL) | (st.flags & FALL);
+        if was == falls {
+            return None;
+        }
+        self.arc = FallArc::default();
+        if falls {
+            self.jump_xy_vel = [st.f68 * st.f84, st.f6c * st.f84];
+            self.fall_start = Some(FallHeight {
+                world_z: st.f7c,
+                aboard: None,
+            });
+            return None;
+        }
+        self.jump_xy_vel = [0.0; 2];
+        self.fall_start
+            .take()
+            .map(|start| start.world_z - st.pos[2])
+    }
+
     /// A lift's carrier push stopping this rider (`0x6345e3`-`0x634631`), its position already
     /// moved to the contact `at` (WoW): a fall from rest tried (`0x7c61c0`) and the transport left
     /// (`0x617100(0, 0)`) whether it started or not. `word` is the mover's whole flags word, the
@@ -908,6 +970,7 @@ impl RemoteMotion {
         self.jump_xy_vel = self.walk_velocity(speeds, self.orientation);
         self.flags = (self.flags & 0xfbdf_ffff) | move_flags::FALLING;
         self.vertical_velocity = 0.0;
+        self.arc = FallArc::default();
         self.fall_start = Some(FallHeight {
             world_z: at[2],
             aboard: None,
@@ -928,6 +991,7 @@ impl RemoteMotion {
             vertical_velocity: 0.0,
             jump_xy_vel: [0.0; 2],
             fall_start: None,
+            arc: Default::default(),
             pending: std::collections::VecDeque::new(),
             relay: RelayChain::default(),
             last_apply_ms: 0.0,
@@ -1108,6 +1172,7 @@ mod under_floor {
             vertical_velocity: 0.0,
             jump_xy_vel: [0.0; 2],
             fall_start: None,
+            arc: Default::default(),
             pending: std::collections::VecDeque::new(),
             relay: RelayChain::default(),
             last_apply_ms: 0.0,
@@ -1129,6 +1194,7 @@ mod under_floor {
             bevy::scene::ScenePlugin,
             PhysicsPlugins::new(bevy::app::PostUpdate),
         ));
+        app.add_message::<crate::creature_anim::HardLanding>();
         app.init_asset::<Mesh>().init_resource::<ColliderEpoch>();
         // An empty liquid world: no water anywhere.
         benilla_world::world_point::init_world_point_resources(app.world_mut());
@@ -1317,9 +1383,9 @@ mod on_its_body {
     use bevy::prelude::*;
     use std::time::Duration;
 
-    use super::{reckon, MoverWorld, RelayChain, RemoteMotion};
+    use super::{reckon, FallHeight, MoverWorld, RelayChain, RemoteMotion};
     use crate::creature_anim::move_flags;
-    use crate::player::MoverOwner;
+    use crate::player::{MoverOwner, GRAVITY};
     use benilla_protocol::MoveSpeeds;
 
     /// 60 fps.
@@ -1342,6 +1408,7 @@ mod on_its_body {
             bevy::scene::ScenePlugin,
             PhysicsPlugins::new(bevy::app::PostUpdate),
         ));
+        app.add_message::<crate::creature_anim::HardLanding>();
         app.init_asset::<Mesh>();
         benilla_world::world_point::init_world_point_resources(app.world_mut());
         let (mut verts, mut tris) = (Vec::new(), Vec::new());
@@ -1389,6 +1456,7 @@ mod on_its_body {
             vertical_velocity: 0.0,
             jump_xy_vel: [0.0; 2],
             fall_start: None,
+            arc: Default::default(),
             pending: std::collections::VecDeque::new(),
             relay: RelayChain::default(),
             last_apply_ms: 0.0,
@@ -1423,7 +1491,7 @@ mod on_its_body {
                         frame,
                         Some(&world),
                     );
-                    rm.body = r.body;
+                    rm.keep_step(&r);
                     rm.wow_pos = r.pos;
                     rm.orientation = r.orientation;
                     rm.vertical_velocity = r.vertical_velocity;
@@ -1450,13 +1518,125 @@ mod on_its_body {
             "a 2 yd drop ends standing on the floor: z {}",
             rm.wow_pos[2]
         );
-        let body = rm.body.expect("the step keeps its body");
-        assert_eq!(
-            body.body.st.flags & move_flags::FALLING,
-            0,
-            "the landing ended the body's fall"
-        );
+        assert_eq!(rm.flags, 0, "the landing ended the fall");
         assert_eq!(rm.vertical_velocity, 0.0, "a landed body falls no more");
+    }
+
+    const FAR: u32 = move_flags::FALLING_FAR;
+
+    /// The landing clears the fall from the mover's own word (`0x7c6290`), so its turn bits act
+    /// again before any packet says so.
+    #[test]
+    fn a_remotes_own_landing_ends_the_fall_in_its_word() {
+        let mut app = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)]);
+        let word = move_flags::FALLING | move_flags::TURN_LEFT;
+        let falling = mover(word, [0.0, 0.0, 2.0]);
+        let mid = step(&mut app, falling.clone(), PLAYER, 10);
+        assert_eq!((mid.flags, mid.orientation), (word, 0.0), "in the air");
+        let down = step(&mut app, falling, PLAYER, 60);
+        assert_eq!(down.flags, move_flags::TURN_LEFT);
+        assert!(down.orientation > 0.5, "it turns: {}", down.orientation);
+    }
+
+    /// A run off a ledge starts the fall in the word (`0x7c61f0`) at the run's velocity, from the
+    /// height it stood at, and half a second in it is falling far (`0x633280`).
+    #[test]
+    fn a_remotes_step_off_a_ledge_starts_the_fall_in_its_word() {
+        let mut app = world_from_profile(&[(-20.0, 0.0), (0.0, 0.0), (0.05, -40.0), (40.0, -40.0)]);
+        let run = mover(move_flags::FORWARD, [-1.0, 0.0, 0.0]);
+        let mut off = run;
+        for _ in 0..30 {
+            off = step(&mut app, off, PLAYER, 1);
+            if off.flags & move_flags::FALLING != 0 {
+                break;
+            }
+        }
+        assert_eq!(off.flags, move_flags::FORWARD | move_flags::FALLING);
+        let [x, y] = off.jump_xy_vel;
+        assert!((x - 7.0).abs() < 1.0e-3 && y == 0.0, "{x} {y}");
+        let start = off.fall_start.expect("a start height").world_z;
+        let fallen = start - off.wow_pos[2];
+        assert!(
+            (0.0..0.01).contains(&fallen),
+            "from where it stood: {fallen}"
+        );
+        let far = step(&mut app, off, PLAYER, 40);
+        assert_ne!(far.flags & FAR, 0, "{:#x}", far.flags);
+    }
+
+    /// A jump falls far a ninth of a yard under its launch (`0x633259`), not under where the last
+    /// packet met it: here 100 ms up the arc.
+    #[test]
+    fn a_relayed_jump_falls_far_only_below_its_launch() {
+        const UP: f32 = 7.955_547;
+        let mut app = world_from_profile(&[(-20.0, -40.0), (20.0, -40.0)]);
+        let mut rm = mover(
+            move_flags::FALLING,
+            [0.0, 0.0, -super::fall_drop(-UP, 100, false)],
+        );
+        rm.arc = super::FallArc {
+            zspeed: -UP,
+            ms: 100,
+        };
+        rm.vertical_velocity = UP - GRAVITY * 0.1;
+        rm.fall_start = Some(FallHeight {
+            world_z: 0.0,
+            aboard: None,
+        });
+        let mut latched = false;
+        for _ in 0..70 {
+            rm = step(&mut app, rm, PLAYER, 1);
+            latched |= rm.wow_pos[2] < -1.0 / 9.0;
+            assert_eq!(rm.flags & FAR != 0, latched, "at {}", rm.wow_pos[2]);
+        }
+        assert!(latched, "it got there");
+    }
+
+    /// The step that lands runs the landing hook (`0x602d00`) with the drop from the arc's start,
+    /// and the landing packet after it finds the word grounded and runs none.
+    #[test]
+    fn a_remotes_landing_is_reported_once_by_its_own_step() {
+        use crate::creature_anim::HardLanding;
+        let mut app = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)]);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(FRAME))
+            .add_systems(Update, super::extrapolate_remote_units);
+        let mut falling = mover(move_flags::FALLING, [0.0, 0.0, 15.0]);
+        falling.fall_start = Some(FallHeight {
+            world_z: 15.0,
+            aboard: None,
+        });
+        let e = app.world_mut().spawn((Transform::default(), falling)).id();
+        let mut drops = Vec::new();
+        for _ in 0..120 {
+            app.update();
+            let mut m = app.world_mut().resource_mut::<Messages<HardLanding>>();
+            drops.extend(m.drain().map(|l| l.descent));
+        }
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!((drops[0] - 15.0).abs() < 1.0e-2, "{drops:?}");
+
+        let landed = super::super::relay::RelayMove {
+            wire_ms: 0,
+            position: [0.0; 3],
+            orientation: 0.0,
+            flags: 0,
+            pitch: 0.0,
+            fall_time: 0,
+            jump: None,
+            transport: None,
+            verb: benilla_protocol::RelayVerb::Pose,
+        };
+        app.world_mut()
+            .run_system_once(
+                move |mut q: Query<&mut RemoteMotion>,
+                      mut commands: Commands,
+                      mut landings: MessageWriter<HardLanding>| {
+                    let mut rm = q.get_mut(e).unwrap();
+                    super::apply_move(e, &landed, &mut rm, 0.0, &mut commands, &mut landings);
+                },
+            )
+            .unwrap();
+        assert!(app.world().resource::<Messages<HardLanding>>().is_empty());
     }
 
     /// A swimmer's stroke goes through the world (`0x6341b6` → `0x634640`): a wall stops it, the
