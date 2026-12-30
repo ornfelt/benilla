@@ -1483,13 +1483,16 @@ fn unit_move(
         );
         return;
     };
+    let speed_of = |e| {
+        speeds
+            .get(e)
+            .map_or_else(|_| MoveSpeeds::default(), |u| u.0)
+    };
     // What a due arrival's catch-up steps with: the ms the clock is past the fire-time, none
     // before the first tick.
     let late = |fire_ms: f64| Lateness {
         late_ms: tick.map_or(0.0, |t| t - fire_ms),
-        speeds: speeds
-            .get(e)
-            .map_or_else(|_| MoveSpeeds::default(), |u| u.0),
+        speeds: speed_of(e),
         granted: modes.get(e).map_or(0, |m| m.0),
         owner: crate::net::motion::owner_of(stores.get(e).ok(), |guid| {
             stores.get(*index.0.get(&guid)?).ok()
@@ -1528,7 +1531,7 @@ fn unit_move(
                     rm.pending.len(),
                     RelayOutcome::Forced,
                 );
-                apply_move(e, &mv, &mut rm, now_ms, commands, landings);
+                apply_move(e, &mv, &mut rm, speed_of(e), now_ms, commands, landings);
                 let on_time = Lateness {
                     late_ms: 0.0,
                     ..late(now_ms)
@@ -1553,7 +1556,7 @@ fn unit_move(
                 },
             );
             if at_arrival {
-                apply_move(e, &mv, &mut rm, now_ms, commands, landings);
+                apply_move(e, &mv, &mut rm, speed_of(e), now_ms, commands, landings);
                 seat_arrival(
                     e,
                     &mv,
@@ -1609,7 +1612,7 @@ fn unit_move(
             // arrival either way, so its lateness is none.
             if forced || arrival_snap() || rm.fires_at_arrival(fire_ms, tick) {
                 trace_relay(guid, &mv, &rm.relay, now_ms, 0, RelayOutcome::Seed);
-                apply_move(e, &mv, &mut rm, now_ms, commands, landings);
+                apply_move(e, &mv, &mut rm, speed_of(e), now_ms, commands, landings);
                 write_pose(
                     commands,
                     transforms,
@@ -1843,7 +1846,7 @@ fn monster_move(
 /// (tag 38: `0x6184d0` → `0x617e90`). The walk and run toggles (tags 14 and 15), the speeds (20
 /// to 25) and the mode toggles (29 to 34) act too, and every other tag drops whole (`0x61851e`):
 /// a plain move's, a heartbeat's (tag 37) and the fall start's (tag 6, `keep` 0). Not built:
-/// benilla decodes the walk, run, hover, water-walk and feather-fall relays as plain poses, so
+/// benilla decodes the walk, run and feather-fall relays as plain poses, so
 /// their toggles drop with them until the next relay's word carries the bits; a speed relay's
 /// speed applies at its arrival, so none is queued.
 fn flush_queued(
@@ -1852,12 +1855,19 @@ fn flush_queued(
     rm: &mut RemoteMotion,
     commands: &mut Commands,
 ) {
-    use crate::creature_anim::move_flags::ROOT;
+    use crate::creature_anim::move_flags::{HOVER, ROOT, WATER_WALKING};
     match mv.verb {
         benilla_protocol::RelayVerb::Root(true) => {
             rm.flags = ((rm.flags & !PATH_START_STOP) | ROOT) & ROOT_APPLY_WIPE;
         }
         benilla_protocol::RelayVerb::Root(false) => rm.flags &= !ROOT,
+        // The falls these start, the start's own stop ends too.
+        benilla_protocol::RelayVerb::Hover => {
+            rm.flags = (rm.flags & !HOVER) | (mv.flags & HOVER);
+        }
+        benilla_protocol::RelayVerb::WaterWalk => {
+            rm.flags = (rm.flags & !WATER_WALKING) | (mv.flags & WATER_WALKING);
+        }
         benilla_protocol::RelayVerb::Teleport => {
             match &mv.transport {
                 Some(t) => {

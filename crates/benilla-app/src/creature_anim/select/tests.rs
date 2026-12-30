@@ -1234,11 +1234,10 @@ fn the_demotion_drop_pairs_swings_and_ready_stances_with_stand_and_their_kin() {
     assert!(!demotion_drops(5, 0) && !demotion_drops(68, 0) && !demotion_drops(0, 28));
 }
 
-/// An idle unit's fall reads as the reference's arc: FALLING from the start (`0x7c61f0`),
-/// FALLING_FAR once the clock passes 500 ms (`0x633240`) unless under feather fall, and a downward
-/// speed that freezes the gait (`0x5fd8e8`).
+/// An idle unit's fall joins its word, with its speed, which freezes the gait (`0x5fd8e8`); only a
+/// far one plays Fall.
 #[test]
-fn an_idle_fall_raises_falling_then_falling_far() {
+fn an_idle_units_fall_joins_its_word() {
     let rm = |flags: u32| crate::net::RemoteMotion {
         wow_pos: [0.0; 3],
         pending: std::collections::VecDeque::new(),
@@ -1259,7 +1258,14 @@ fn an_idle_fall_raises_falling_then_falling_far() {
     let standing = rm(0);
     let v = unify(None, Some(&standing), None, false, None, None);
     assert_eq!(v.flags & move_flags::FALLING, 0, "no fall, no bit");
-    let v = unify(None, Some(&standing), None, false, None, Some(100));
+    let v = unify(
+        None,
+        Some(&standing),
+        None,
+        false,
+        None,
+        Some((move_flags::FALLING, -1.9)),
+    );
     assert_eq!(
         v.flags & (move_flags::FALLING | move_flags::FALLING_FAR),
         move_flags::FALLING
@@ -1270,21 +1276,24 @@ fn an_idle_fall_raises_falling_then_falling_far() {
         None,
         "a short drop plays no Fall"
     );
-    let v = unify(None, Some(&standing), None, false, None, Some(500));
-    assert_ne!(
-        v.flags & move_flags::FALLING_FAR,
-        0,
-        "500 ms latches FALLING_FAR"
+    let v = unify(
+        None,
+        Some(&standing),
+        None,
+        false,
+        None,
+        Some((move_flags::FALLING | move_flags::FALLING_FAR, -9.6)),
     );
+    assert_ne!(v.flags & move_flags::FALLING_FAR, 0, "the far fall reads");
     assert_eq!(current_special(&v, false), Some(Special::Fall));
-    let feather = rm(move_flags::SAFE_FALL);
-    let v = unify(None, Some(&feather), None, false, None, Some(900));
-    assert_eq!(
-        v.flags & move_flags::FALLING_FAR,
-        0,
-        "not under feather fall"
-    );
     // No mover at all: the fall still reads.
-    let v = unify(None, None, None, false, None, Some(600));
+    let v = unify(
+        None,
+        None,
+        None,
+        false,
+        None,
+        Some((move_flags::FALLING | move_flags::FALLING_FAR, -11.5)),
+    );
     assert_ne!(v.flags & move_flags::FALLING_FAR, 0);
 }

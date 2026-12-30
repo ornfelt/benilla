@@ -118,17 +118,17 @@ pub(crate) use press::{CallAutorun, Called, CommandSteps, TickLegs};
 pub(crate) use state::{
     view_is_out, MoverInput, MoverLock, OwnControlLost, Player, StandPending, CAPSULE_HEIGHT,
     CAPSULE_RADIUS, CREATURE_STEP_UP_HEIGHT, DEFAULT_COLLISION_HEIGHT, FEATHER_TERMINAL_VELOCITY,
-    GRAVITY, HOVER_CLIMB_RATE, HOVER_HEIGHT, SETTLE_TIMEOUT, TERMINAL_VELOCITY,
+    GRAVITY, HOVER_CLIMB_RATE, HOVER_HEIGHT, JUMP_SPEED, SETTLE_TIMEOUT, TERMINAL_VELOCITY,
     WATER_WALK_PITCH_FLOOR,
 };
 use state::{
     MoveSpeed, PlayerRide, AIR_NUDGE_SPEED, FALL_FAR_DROP, FALL_FAR_TIME, GROUND_COS, GROUND_PROBE,
-    JUMP_SPEED, LAND_PROBE, RUN_BACK_RATIO, STATIONARY_CHASE_RATE, STEP_SLOPE_RATIO, TURN_RATE,
+    LAND_PROBE, RUN_BACK_RATIO, STATIONARY_CHASE_RATE, STEP_SLOPE_RATIO, TURN_RATE,
     TURN_RATE_MOVING, WALK_RATIO,
 };
 /// The swim boundary `0.75·h`, also the wade ceiling, for the creature swim marker and the
 /// footstep splash, which have no `Player`.
-pub(crate) use swim::{may_swim, swim_enter_depth};
+pub(crate) use swim::{may_swim, swim_enter_depth, SWIM_JUMP_SPEED};
 /// The camera on a followed object, for the tests of the arrows' feeds.
 #[cfg(test)]
 pub(crate) use view_subject::followed_tests::camera_on_an_eye;
