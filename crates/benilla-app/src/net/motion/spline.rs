@@ -606,8 +606,9 @@ fn trace_ride(guid: u64, spline: &Spline, pos: [f32; 3], was: [f32; 3], now: Ins
 /// [`ground_clamp_creatures`]. The reference never asks the kind: `0x6187a0` links any unit a
 /// `SMSG_MONSTER_MOVE` names (`0x619ca0`), and the per-frame vertical-zero gate
 /// (`0x616cec`-`0x616d03`) reads only the mover's flags. So: every `Unit`; a `Player` a server
-/// spline moves or has moved, until a relayed move takes it back (`derived_before` is
-/// [`GroundClamped`]'s presence, which the relay clears); never the body we steer
+/// spline moves or has moved, or a block has posed (`0x619320`, whose fall start asks no kind
+/// either), until a relayed move takes it back (`derived_before` is [`GroundClamped`]'s presence,
+/// which the relay clears, or the block's arrival); never the body we steer
 /// ([`crate::net::Embodied`]); never a body whose mover moves itself, a flag of `0x20ff` and no
 /// path (`self_moving`): its own step resolves its Z ([`crate::net::motion::remote::reckon`], as
 /// `0x616cb0` → `0x634040`), the falling resolver `0x635b00` taking a fall's from the arc, so a
@@ -629,6 +630,12 @@ pub(crate) fn ground_derived(
         _ => false,
     }
 }
+
+/// The word's bits that change where a fall or a walker's step ends.
+const FALL_MODES: u32 = {
+    use crate::creature_anim::move_flags::{HOVER, SAFE_FALL, WATER_WALKING};
+    HOVER | WATER_WALKING | SAFE_FALL
+};
 
 /// How far below its seat a new path's first frame settles (yd).
 const PATH_SETTLE_DOWN: f32 = 4.0;
@@ -1049,12 +1056,16 @@ pub(in crate::net) fn ground_clamp_creatures(
         if from_block {
             commands.entity(entity).remove::<FromBlock>();
         }
-        let granted = modes.copied().unwrap_or_default();
+        // The modes of the mover's one word `+0x40`: the grants, and those its block or a relay set.
+        let granted = crate::net::UnitMoveModes(
+            modes.map_or(0, |m| m.0) | motion.as_deref().map_or(0, |m| m.flags & FALL_MODES),
+        );
         let self_moving = motion.as_deref().is_some_and(moves_itself);
         if !ground_derived(
             net.kind,
             spline.is_some(),
-            clamped.is_some(),
+            // A block seats a player's mover too, ours aside, which has no mover state here.
+            clamped.is_some() || (from_block && motion.is_some()),
             embodied,
             self_moving,
         ) {
@@ -1070,7 +1081,7 @@ pub(in crate::net) fn ground_clamp_creatures(
                 y_written: t.translation.y,
                 hit: true,
                 epoch: epoch.get(),
-                modes: modes.copied().unwrap_or_default(),
+                modes: granted,
                 path: None,
                 fall: None,
                 swam: false,
@@ -1953,6 +1964,49 @@ mod under_floor {
         );
     }
 
+    /// A standing player a block poses in the air falls as any unit does (`0x4660a0` → `0x5ff04a`
+    /// → `0x619320`, which asks no kind), onto its yard of air under the block's own HOVER; one
+    /// the relay posed stands, and so does our own body, whose mover is not this one's.
+    #[test]
+    fn a_player_created_in_the_air_falls() {
+        use crate::creature_anim::move_flags::HOVER;
+        let (mut app, _) = half_arrived_world();
+        let high = TERRAIN_Y + 5.8;
+        let player = |app: &mut App, flags| {
+            let e = mover_at(app, high, flags);
+            app.world_mut()
+                .get_mut::<NetEntity>(e)
+                .expect("spawned")
+                .kind = EntityKind::Player;
+            e
+        };
+        let standing = player(&mut app, 0);
+        let hovering = player(&mut app, HOVER);
+        let relayed = player(&mut app, 0);
+        app.world_mut()
+            .entity_mut(relayed)
+            .remove::<super::FromBlock>();
+        let own = player(&mut app, 0);
+        app.world_mut()
+            .entity_mut(own)
+            .remove::<crate::net::RemoteMotion>();
+        app.update();
+        clamp(&mut app);
+        frames(&mut app, 80, 16);
+        for (e, y, what) in [
+            (standing, TERRAIN_Y, "to the floor"),
+            (hovering, TERRAIN_Y + 1.0, "to its yard of air"),
+            (relayed, high, "not at all, as the relay sent it"),
+            (own, high, "not at all, our own"),
+        ] {
+            let at = y_of(&app, e);
+            assert!((at - y).abs() < 1.0e-3, "{what}: {at}");
+        }
+        let rm = app.world().get::<crate::net::RemoteMotion>(standing);
+        let z = rm.expect("kept").wow_pos[2];
+        assert!((z - TERRAIN_Y).abs() < 1.0e-3, "its mover lands too: {z}");
+    }
+
     /// A landed idle unit is not integrated again (`0x6166f5`): a collider batch, or a building
     /// loading over it, moves nothing.
     #[test]
@@ -2095,6 +2149,18 @@ mod under_floor {
             state(&app, npc).is_none() && (y - (TERRAIN_Y + 1.0)).abs() < 1.0e-3,
             "{y}"
         );
+
+        // Hovering by its block's word alone, it drops when that word loses the bit.
+        let created = mover_at(&mut app, TERRAIN_Y + 1.0, HOVER);
+        app.update();
+        frames(&mut app, 40, 16);
+        assert!((y_of(&app, created) - y).abs() < 1.0e-3, "it hovers");
+        app.world_mut()
+            .get_mut::<crate::net::RemoteMotion>(created)
+            .expect("spawned")
+            .flags &= !HOVER;
+        frames(&mut app, 60, 16);
+        assert!((y_of(&app, created) - TERRAIN_Y).abs() < 1.0e-3, "it drops");
 
         // Rooted, it stays up, then and after the root goes.
         grant(&mut app, npc, ROOT | HOVER);
@@ -2280,12 +2346,26 @@ mod under_floor {
         };
         let level = walker(&mut app, 0.0);
         let down = walker(&mut app, -0.7);
+        // A player's comes in its block's word, with no grant.
+        let player = mover_at(
+            &mut app,
+            surface + 4.0,
+            crate::creature_anim::move_flags::WATER_WALKING,
+        );
+        app.world_mut()
+            .get_mut::<NetEntity>(player)
+            .expect("spawned")
+            .kind = EntityKind::Player;
         app.update();
         clamp(&mut app);
         frames(&mut app, 60, 16);
         assert!(
             (y_of(&app, level) - surface).abs() < 1.0e-3,
             "on the surface"
+        );
+        assert!(
+            (y_of(&app, player) - surface).abs() < 1.0e-3,
+            "a player, on its own word"
         );
         assert!((y_of(&app, down) - TERRAIN_Y).abs() < 1.0e-3, "on the bed");
     }
