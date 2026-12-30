@@ -3,7 +3,7 @@
 //! [`Scene`] whose commands apply before the next event's, so a create's store and speeds are live
 //! components by the time the next block reads them. An `SMSG_UPDATE_OBJECT`'s blocks and its
 //! passes are [`update`]'s.
-use benilla_assets::coords::bevy_to_wow;
+use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
 use benilla_collision::transport_facing::setfacing_to_world;
 use benilla_protocol::{
     EntityKind, MonsterMoveFacing, MoveSpeeds, ObjectFields, SpeedKind, SplineMode,
@@ -745,6 +745,9 @@ fn on_monster_move(In(ev): In<SessionEvent>, mut sc: Scene) {
         let run = unit
             .and_then(|e| sc.speeds.get(e).ok())
             .map_or(UNSENT_RUN_SPEED, |u| u.0.run);
+        // The packet's last point, where a move that installs no path ends (`0x6020c2`).
+        let end = path.last().copied().unwrap_or(start);
+        let near_stop = stop;
         let (start, path, duration_ms, run_mode) = match standing {
             Some(at) => {
                 let (path, ms, run_mode) = if stop {
@@ -756,12 +759,18 @@ fn on_monster_move(In(ev): In<SessionEvent>, mut sc: Scene) {
                     (path, ms, run_mode)
                 };
                 let sets_off = ms > 0 && !rooted;
-                let start = path.first().copied().filter(|_| sets_off).unwrap_or(at);
+                let start = match path.first() {
+                    Some(&first) if sets_off => first,
+                    // With no path the mover stops at the packet's end (`0x6020cd` → `0x618750`):
+                    // it is put there from 3 yd or more, and else stands (`0x616d30` → `0x616d60`).
+                    _ => snap_from_three_yards(at, end),
+                };
                 (start, path, ms, run_mode)
             }
             None => (start, path, duration_ms, run_mode),
         };
         let stop = duration_ms == 0 || path.len() < 2;
+        let near_stop = near_stop && stop;
         // Turning now, `0x602e80` looks the target up among units alone (type mask 8, `0x602e9d`).
         let facing = match facing {
             MonsterMoveFacing::Target(t)
@@ -792,6 +801,7 @@ fn on_monster_move(In(ev): In<SessionEvent>, mut sc: Scene) {
             path,
             facing,
             stop,
+            near_stop,
             duration_ms,
             flying,
             run_mode,
@@ -1642,9 +1652,9 @@ fn tear_down(mut ent: EntityWorldMut, at: crate::lanes::Stamp, freed: bool) {
 
 /// `SMSG_MONSTER_MOVE` or `SMSG_MONSTER_MOVE_TRANSPORT`: settles transport membership, then
 /// attaches the spline, or clears it and turns the unit to the facing at once. `start` is where the
-/// unit stands as it sets off. With a `transport`, `start` and the path are deck-local and the unit
-/// rides as a [`TransportRider`]; without one, a riding unit leaves the deck, as vmangos drops it
-/// (`MoveSplineInit.cpp:156-159`).
+/// unit stands as it sets off, or once the packet has stopped it. With a `transport`, `start` and
+/// the path are deck-local and the unit rides as a [`TransportRider`]; without one, a riding unit
+/// leaves the deck, as vmangos drops it (`MoveSplineInit.cpp:156-159`).
 fn monster_move(
     guid: u64,
     transport: Option<u64>,
@@ -1653,6 +1663,8 @@ fn monster_move(
     path: Vec<[f32; 3]>,
     facing: MonsterMoveFacing,
     stop: bool,
+    // A stop under 3 yd from the unit, which leaves its precast and its arrow alone.
+    near_stop: bool,
     duration_ms: u32,
     flying: bool,
     run_mode: bool,
@@ -1667,8 +1679,8 @@ fn monster_move(
 ) {
     if let Some(&e) = index.0.get(&guid) {
         // A rooted unit takes no path: `0x6187a0`, the only route into the spline installer
-        // `0x7c6a50`, returns on ROOT (`0x6187c2`). Only the path is refused: the un-nock tail runs
-        // on every path (`0x6020ef`), and the rest for a rooted unit is untraced.
+        // `0x7c6a50`, returns on ROOT (`0x6187c2`). Only the path is refused: the unit is stopped
+        // at the packet's end as by a path too short to walk (`0x601fee` → `0x60205e`).
         let spline = if rooted {
             None
         } else {
@@ -1704,6 +1716,8 @@ fn monster_move(
         // The unit's own position anchors the bearing (`0x6020a5`, `0x602ec1`, its world
         // `GetPosition`), not the wire's `start`.
         let world_pos = transforms.get(e).ok().map(|tf| bevy_to_wow(tf.translation));
+        // `start` is the unit's own place unless a pathless move put it at the packet's end.
+        let unmoved = world_pos.is_none_or(|p| p == start);
         if let Some(t) = transport {
             // A `Spot` is deck-local, carried to the world (`0x602096` → `0x7c4930`); the world
             // facing, an `Angle` as sent, is then stored less the deck's (`0x7c6eb0`).
@@ -1756,21 +1770,20 @@ fn monster_move(
                 }
             }
         }
-        // Every spline move un-nocks and ends the precast here. The handler `0x6018f0` (opcodes
+        // A spline move un-nocks and ends the precast here. The handler `0x6018f0` (opcodes
         // 0xDD, 0x2AE) ends through `0x60d040` with the unit's own `+0xc8c` (`0x6020e8`) and
         // `0x60f530` (un-nock) on every path but one: a stop within 3 yd of the stop point jumps
         // past both (`0x6019e4`). The end's loot release reads the flags the path just wrote: a
         // path's install starts the move (`0x7c6ad4`), a refused one stops it (`0x6187b1`).
-        commands
-            .entity(e)
-            .remove::<crate::creature_anim::NockLatch>();
-        crate::creature_anim::end_precast(
-            commands,
-            e,
-            crate::creature_anim::PrecastTail::Moving(!rooted),
-        );
-        if rooted {
-            return;
+        if !near_stop {
+            commands
+                .entity(e)
+                .remove::<crate::creature_anim::NockLatch>();
+            crate::creature_anim::end_precast(
+                commands,
+                e,
+                crate::creature_anim::PrecastTail::Moving(spline.is_some()),
+            );
         }
         // The path rides on the mover state, which it outranks while it lives (the anim
         // selector's `unify`) and stops where it ends.
@@ -1780,6 +1793,14 @@ fn monster_move(
             }
             // A stop keeps the id, which the server awaits back for a player-driven unit.
             None => {
+                if transport.is_none() && !unmoved {
+                    if let Ok(mut t) = transforms.get_mut(e) {
+                        t.translation = wow_to_bevy(start);
+                    }
+                    if let Ok(mut rm) = remote.get_mut(e) {
+                        rm.wow_pos = start;
+                    }
+                }
                 commands
                     .entity(e)
                     .remove::<Spline>()
@@ -3630,6 +3651,7 @@ mod tests {
                             path.clone(),
                             MonsterMoveFacing::None,
                             false,
+                            false,
                             3000,
                             false,
                             true,
@@ -3714,6 +3736,7 @@ mod tests {
                             vec![[0.0, 0.0, 0.0], [30.0, 0.0, 0.0]],
                             MonsterMoveFacing::None,
                             false,
+                            false,
                             3000,
                             false,
                             true,
@@ -3793,6 +3816,7 @@ mod tests {
                         deck_path.clone(),
                         MonsterMoveFacing::Angle(1.25),
                         false,
+                        false,
                         3000,
                         false,
                         true,
@@ -3846,6 +3870,7 @@ mod tests {
                         8,
                         world_path.clone(),
                         MonsterMoveFacing::None,
+                        false,
                         false,
                         3000,
                         false,
@@ -3976,6 +4001,7 @@ mod tests {
                         9,
                         vec![start, [start[0] + 10.0, start[1], start[2]]],
                         facing,
+                        false,
                         false,
                         duration_ms,
                         false,
