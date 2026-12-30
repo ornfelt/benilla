@@ -369,6 +369,63 @@ fn a_baked_npc_skin_never_waits_on_the_compositor() {
     assert_eq!(app.world().resource::<SkinComposites>().running(), 1);
 }
 
+/// A body with a palette slot is marked for release out of sight, and each of its skinned parts
+/// keeps the static mesh it then draws.
+#[test]
+fn a_rigged_body_can_give_its_slot_back() {
+    use benilla_world::rig_release::{ReleasableRig, RigTwin};
+    let Some(mut app) = app() else { return };
+    let mesh = |id| Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(id), Default::default());
+    let (stat, skinned): (Handle<Mesh>, Handle<Mesh>) = (mesh(1), mesh(2));
+    let body = DisplayModel {
+        handle: ModelHandle::M2(Handle::default()),
+        parts: Some(vec![super::super::EntityPart {
+            mesh: stat.clone(),
+            skinned_mesh: Some(skinned.clone()),
+            ..body_part()
+        }]),
+        skeleton: benilla_assets::ModelSkeleton {
+            joints: vec![benilla_assets::ModelJoint {
+                parent: -1,
+                local_translation: Vec3::ZERO,
+                billboard: None,
+                parent_arm: None,
+            }],
+            spine_bone: None,
+            head_bone: None,
+        },
+        inverse_bindposes: Some(Handle::default()),
+        ..super::super::display::empty_shell()
+    };
+    app.world_mut().insert_resource(Creatures {
+        catalog: Default::default(),
+        models: HashMap::from([(7, body)]),
+    });
+    let unit = app
+        .world_mut()
+        .spawn((
+            NetEntity {
+                kind: EntityKind::Unit,
+                display_id: Some(7),
+                scale: 1.0,
+            },
+            Transform::default(),
+            Visibility::default(),
+        ))
+        .id();
+    app.update();
+    let e = app.world().entity(unit);
+    assert!(e.contains::<benilla_world::rig_palette::RigSkin>());
+    assert!(e.contains::<ReleasableRig>());
+    let parts: Vec<_> = app
+        .world_mut()
+        .query::<(&Mesh3d, &RigTwin)>()
+        .iter(app.world())
+        .map(|(m, t)| (m.0.clone(), t.skinned.clone(), t.stat.clone()))
+        .collect();
+    assert_eq!(parts, [(skinned.clone(), skinned, stat)]);
+}
+
 /// What a crowd of 40 distinct looks costs the main thread: its arrival frame's requests, each
 /// frame's landing, against compositing the same crowd on this thread.
 #[test]

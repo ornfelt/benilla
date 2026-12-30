@@ -191,7 +191,10 @@ pub(super) fn refresh_live_display(
                         crate::creature_anim::BodyTwist,
                         benilla_world::rig_anim::GlobalSeqDrive,
                     ),
-                    benilla_world::rig_palette::RigSkin,
+                    (
+                        benilla_world::rig_palette::RigSkin,
+                        benilla_world::rig_release::RigReleased,
+                    ),
                     super::BoneAttach,
                     super::equipment::HeldAttached,
                 )>()

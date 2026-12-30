@@ -504,8 +504,8 @@ impl RigPalettes {
         MAX_RIG_SLOTS - self.slot_high + self.free_slots.len()
     }
 
-    /// Bones not held by any rig. A crowd of units (about 119 bones each) runs out of these before
-    /// the slots.
+    /// Bones not held by any rig. A unit's body takes about 119 and one slot; each worn or held model
+    /// a few and a slot of its own, so an armed crowd runs out of slots first.
     pub fn bone_headroom(&self) -> u32 {
         MAX_PALETTE_BONES as u32 - self.live_bones
     }

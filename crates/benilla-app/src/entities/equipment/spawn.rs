@@ -457,6 +457,12 @@ fn spawn_slot(
                     attach: Some(hs.attach),
                 },
             ));
+            if let (Some(_), Some(twin)) = (rider, skinned) {
+                child.insert(benilla_world::rig_release::RigTwin {
+                    skinned: twin.clone(),
+                    stat: part.mesh.clone(),
+                });
+            }
             if skinned.is_some() {
                 // The palette replaces the part's world matrix, so its `Aabb` is not where it
                 // draws; and the reference elects a scene object once, at the body root.
@@ -722,6 +728,8 @@ mod tests {
         item_rig: Option<u16>,
         mesh: Option<Handle<Mesh>>,
         rider: Option<benilla_world::rig_rider::RigRider>,
+        /// The part's skinned and static meshes, as a release out of sight swaps them.
+        twin: Option<(Handle<Mesh>, Handle<Mesh>)>,
         joints: usize,
     }
 
@@ -815,6 +823,12 @@ mod tests {
             .iter(app.world())
             .next()
             .copied();
+        let twin = app
+            .world_mut()
+            .query::<&benilla_world::rig_release::RigTwin>()
+            .iter(app.world())
+            .map(|t| (t.skinned.clone(), t.stat.clone()))
+            .next();
         let joints = app
             .world_mut()
             .query::<&benilla_world::billboard::BillboardJointRig>()
@@ -826,6 +840,7 @@ mod tests {
             item_rig,
             mesh,
             rider,
+            twin,
             joints,
         }
     }
@@ -969,6 +984,11 @@ mod tests {
         let rider = a.rider.expect("the item root carries the rider");
         assert_eq!(rider.slot, item_slot);
         assert_eq!(rider.bone, 3, "composed from the wearer's attach bone");
+        assert_eq!(
+            a.twin,
+            Some((skinned_handle(), part(false).mesh)),
+            "its slot can go back while the wearer is out of sight"
+        );
         assert_eq!(rider.local, Vec3::ZERO, "…at the attachment point's offset");
         assert_eq!(a.joints, 0, "a rigid item builds no joint rig");
     }
