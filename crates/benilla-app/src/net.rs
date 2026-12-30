@@ -901,6 +901,8 @@ pub(crate) enum MoveKind {
     StopTurn,
     Jump,
     FallLand,
+    /// A rise stopped by a ceiling (`0x61a800` → `0x602cd0`), the fall restarted from rest.
+    FallReset,
     StartSwim,
     StopSwim,
     /// The pitch keys' sends, the drain's tags 0xb, 0xc and 0xd (`0x61a240`, `0x61a2e0`).
@@ -932,6 +934,7 @@ impl MoveKind {
             MoveKind::StopTurn => op::MSG_MOVE_STOP_TURN,
             MoveKind::Jump => op::MSG_MOVE_JUMP,
             MoveKind::FallLand => op::MSG_MOVE_FALL_LAND,
+            MoveKind::FallReset => op::CMSG_MOVE_FALL_RESET,
             MoveKind::StartSwim => op::MSG_MOVE_START_SWIM,
             MoveKind::StopSwim => op::MSG_MOVE_STOP_SWIM,
             MoveKind::StartPitchUp => op::MSG_MOVE_START_PITCH_UP,
