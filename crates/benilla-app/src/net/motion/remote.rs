@@ -453,8 +453,10 @@ pub(in crate::net) struct Reckoned {
 /// the fall's own arc lands it where the world stops it. The tick and the late start's catch-up
 /// step alike. A flag-still mover is not resolved: `CMovement::Update`'s substep loop (`0x616e20`)
 /// and the per-mover tick (`0x6166f5`) both bail on `0x20ff`, which also keeps a standing mover
-/// from sinking where a WMO floor collider has not attached yet. A swimmer (the wire Z is its
-/// depth) and a rider (a deck-local pose) are not resolved either; with no `world`, nothing is.
+/// from sinking where a WMO floor collider has not attached yet. A swimmer keeps the vertical of its
+/// pitched heading (`0x616cfa`) and goes to the free-move resolver (`0x6341b6` → `0x634640`), which
+/// slides it along walls and the bed; it rises no higher than the water's rest line. A rider (a
+/// deck-local pose) is not resolved; with no `world`, nothing is.
 /// `modes` is the whole flags word, granted modes included; `owner` what its unit says of it.
 #[allow(clippy::too_many_arguments)] // the step's whole input
 pub(in crate::net) fn reckon(
@@ -472,7 +474,7 @@ pub(in crate::net) fn reckon(
     let mut held = 0.0f32;
     let afloat = rm.flags & move_flags::SWIMMING != 0;
     let integrating = rm.flags & move_flags::INTEGRATED != 0 || idle_gate_disabled();
-    let resolver = world.filter(|_| integrating && !afloat && !riding && !flat_extrapolation());
+    let resolver = world.filter(|_| integrating && !riding && !flat_extrapolation());
     let mut kept = None;
     if let Some(MoverWorld {
         world,
@@ -515,6 +517,19 @@ pub(in crate::net) fn reckon(
         let disp = if body.st.flags & move_flags::FALLING != 0 {
             let v = body.st.f84 * secs;
             [body.st.f68 * v, body.st.f6c * v, 0.0]
+        } else if afloat {
+            let stroke = rm.swim_velocity(speeds, orientation);
+            body.st.f84 = speed;
+            let mut rise = stroke[2] * secs;
+            // The waterline is a ceiling to the feet (`0x632c6f`), as for our own swimmer; GM
+            // flight has none (`0x6030d2`).
+            if rise > 0.0 && modes & move_flags::LEVITATING == 0 {
+                if let Some(hit) = liquid.liquid_at(e, rm.wow_pos) {
+                    let rest = hit.surface_z - crate::player::swim_enter_depth(body.height);
+                    rise = rise.min((rest - rm.wow_pos[2]).max(0.0));
+                }
+            }
+            [stroke[0] * secs, stroke[1] * secs, rise]
         } else {
             let [x, y] = body.walk;
             let speed = x.hypot(y);
@@ -982,6 +997,18 @@ impl RemoteMotion {
         [dx * base / len, dy * base / len]
     }
 
+    /// The velocity (yd/s, WoW axes) of a swimmer's direction bits at `orientation`: the swim speed
+    /// (`0x7c4c90`) along the pitched heading `0x7c5880` builds, zero with no direction bit.
+    fn swim_velocity(&self, speeds: MoveSpeeds, orientation: f32) -> [f32; 3] {
+        let v = Self::heading(self.flags, self.pitch, orientation);
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if len <= 1.0e-4 {
+            return [0.0; 3];
+        }
+        let base = crate::net::current_speed(&speeds, self.flags);
+        v.map(|d| d * base / len)
+    }
+
     /// One frame of dead-reckoning: `(position, facing, vertical speed, horizontal speed)`.
     pub(super) fn advance(&self, speeds: MoveSpeeds, dt: f32) -> ([f32; 3], f32, f32, f32) {
         // Airborne, the direction and turn flags are ignored.
@@ -1430,6 +1457,54 @@ mod on_its_body {
             "the landing ended the body's fall"
         );
         assert_eq!(rm.vertical_velocity, 0.0, "a landed body falls no more");
+    }
+
+    /// A swimmer's stroke goes through the world (`0x6341b6` → `0x634640`): a wall stops it, the
+    /// bed holds it up and it slides on along it, and the water's surface caps its climb. With
+    /// nothing in its way it swims its pitched heading at the swim speed.
+    #[test]
+    fn a_swimming_remote_is_stopped_by_walls_the_bed_and_the_surface() {
+        use benilla_world::liquid::{LiquidSource, WaterChunkInfo};
+        let mut app = world_from_profile(&[(-20.0, 0.0), (5.0, 0.0), (5.0, 10.0)]);
+        let surface = 6.0;
+        app.world_mut().spawn(WaterChunkInfo::new(
+            LiquidSource::AdtChunk,
+            benilla_formats::LiquidKind::Still,
+            [2, 2],
+            vec![
+                [-20.0, -3.0, surface],
+                [5.0, -3.0, surface],
+                [-20.0, 3.0, surface],
+                [5.0, 3.0, surface],
+            ],
+            vec![true],
+        ));
+        benilla_world::world_point::index_spawned_liquids(app.world_mut());
+        let mut swim = |from: [f32; 3], pitch: f32, frames: usize| {
+            let mut rm = mover(move_flags::FORWARD | move_flags::SWIMMING, from);
+            rm.pitch = pitch;
+            step(&mut app, rm, PLAYER, frames).wow_pos
+        };
+        let free = swim([-10.0, 0.0, 2.0], 0.5, 30);
+        let (sin, cos) = 0.5f32.sin_cos();
+        assert!((free[0] - (-10.0 + 2.0 * cos)).abs() < 0.02, "{free:?}");
+        assert!((free[2] - (2.0 + 2.0 * sin)).abs() < 0.02, "{free:?}");
+
+        let wall = swim([3.0, 0.0, 2.0], 0.0, 120);
+        let stop = 5.0 - crate::player::CAPSULE_RADIUS;
+        assert!((wall[0] - stop).abs() < 0.02, "at the wall: {wall:?}");
+
+        let bed = swim([-10.0, 0.0, 1.0], -0.6, 120);
+        assert!(bed[2].abs() < 0.02, "on the bed: {bed:?}");
+        assert!(bed[0] > -9.0, "and on along it: {bed:?}");
+
+        let up = swim([-10.0, 0.0, 3.0], 1.0, 120);
+        let rest =
+            surface - crate::player::swim_enter_depth(crate::player::DEFAULT_COLLISION_HEIGHT);
+        assert!(
+            (up[2] - rest).abs() < 0.02,
+            "at the rest line {rest}: {up:?}"
+        );
     }
 
     /// The tick runs whole ms (`0x61662f`): a frame under one moves nothing and its fraction
