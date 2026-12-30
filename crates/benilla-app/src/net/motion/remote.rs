@@ -369,10 +369,14 @@ pub(in crate::net) fn apply_move(
     } else {
         FallHeight::of(ev)
     };
-    let (new_start, descent) = fall_arc_step(was_falling, now_falling, rm.fall_start, packet);
+    let (new_start, drop) = fall_arc_step(was_falling, now_falling, rm.fall_start, packet);
     rm.fall_start = new_start;
-    if let Some(descent) = descent {
-        landings.write(crate::creature_anim::HardLanding { entity: e, descent });
+    if let Some(drop) = drop {
+        landings.write(crate::creature_anim::HardLanding::new(
+            e,
+            drop,
+            rm.arc.zspeed,
+        ));
     }
     rm.wow_pos = ev.position;
     rm.orientation = ev.orientation;
@@ -691,8 +695,8 @@ pub(in crate::net) fn catch_up(
     }
     let late = std::time::Duration::from_secs_f64(late_ms / 1000.0);
     let step = reckon(e, rm, speeds, modes, owner, false, late, world);
-    if let Some(descent) = rm.keep_step(&step) {
-        landings.write(crate::creature_anim::HardLanding { entity: e, descent });
+    if let Some((drop, zspeed)) = rm.keep_step(&step) {
+        landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
     }
     rm.wow_pos = step.pos;
     rm.orientation = step.orientation;
@@ -777,8 +781,8 @@ pub(in crate::net) fn extrapolate_remote_units(
             units.get(*index.as_deref()?.0.get(&guid)?).ok()
         });
         let reckoned = reckon(e, &rm, s, modes, owner, riding, step, Some(&world));
-        if let Some(descent) = rm.keep_step(&reckoned) {
-            landings.write(crate::creature_anim::HardLanding { entity: e, descent });
+        if let Some((drop, zspeed)) = rm.keep_step(&reckoned) {
+            landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
         }
         let Reckoned {
             mut pos,
@@ -940,10 +944,10 @@ impl RemoteMotion {
     /// Keeps a step's body and gives the word what the body's fall did in it, the reference's
     /// mover having the one word `+0x40`: a landing clears FALLING and FALLING_FAR (`0x7c6290`), a
     /// walk that lost its floor sets FALLING (`0x7c61f0`), the latch FALLING_FAR (`0x633240`). The
-    /// next applied move's merge overrides it (`0x618de7`). Returns a landing's drop: the substep
-    /// that lands runs the landing hook (`0x634260` → `0x61a820` → `0x602d00`), so the landing
-    /// packet, meeting a grounded word, does not.
-    fn keep_step(&mut self, step: &Reckoned) -> Option<f32> {
+    /// next applied move's merge overrides it (`0x618de7`). Returns a landing's drop from the arc's
+    /// start and its launch speed: the substep that lands runs the landing hook (`0x634260` →
+    /// `0x61a820` → `0x602d00`), so the landing packet, meeting a grounded word, does not.
+    fn keep_step(&mut self, step: &Reckoned) -> Option<(f32, f32)> {
         const FALL: u32 = move_flags::FALLING | move_flags::FALLING_FAR;
         self.body = step.body;
         let st = step.body?.body.st;
@@ -963,9 +967,8 @@ impl RemoteMotion {
             return None;
         }
         self.jump_xy_vel = [0.0; 2];
-        self.fall_start
-            .take()
-            .map(|start| start.world_z - st.pos[2])
+        // The body's own start and launch, which a struck ceiling moved (`0x633220`).
+        self.fall_start.take().map(|_| (st.f7c - st.pos[2], st.fa0))
     }
 
     /// A lift's carrier push stopping this rider (`0x6345e3`-`0x634631`), its position already
@@ -1660,6 +1663,31 @@ mod on_its_body {
         assert_eq!(drops.len(), 1, "{drops:?}");
         assert!((drops[0] - 15.0).abs() < 1.0e-2, "{drops:?}");
 
+        // A jump's counts its climb too (`0x7c60e9`), by its own step or by the packet.
+        const UP: f32 = 7.955_547;
+        let climb = UP * UP / (2.0 * GRAVITY);
+        let jump = || {
+            let mut rm = mover(move_flags::FALLING, [0.0, 0.0, 12.0]);
+            rm.arc = super::FallArc { zspeed: -UP, ms: 0 };
+            rm.vertical_velocity = UP;
+            rm.fall_start = Some(FallHeight {
+                world_z: 12.0,
+                aboard: None,
+            });
+            rm
+        };
+        let jumper = app.world_mut().spawn((Transform::default(), jump())).id();
+        let mut drops = Vec::new();
+        for _ in 0..150 {
+            app.update();
+            let mut m = app.world_mut().resource_mut::<Messages<HardLanding>>();
+            drops.extend(m.drain().filter(|l| l.entity == jumper).map(|l| l.descent));
+        }
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!((drops[0] - 12.0 - climb).abs() < 1.0e-2, "{drops:?}");
+        app.world_mut().despawn(jumper);
+        let by_packet = app.world_mut().spawn((Transform::default(), jump())).id();
+
         let landed = super::super::relay::RelayMove {
             wire_ms: 0,
             position: [0.0; 3],
@@ -1671,6 +1699,7 @@ mod on_its_body {
             transport: None,
             verb: benilla_protocol::RelayVerb::Pose,
         };
+        let on_floor = landed.clone();
         app.world_mut()
             .run_system_once(
                 move |mut q: Query<&mut RemoteMotion>,
@@ -1690,6 +1719,29 @@ mod on_its_body {
             )
             .unwrap();
         assert!(app.world().resource::<Messages<HardLanding>>().is_empty());
+
+        app.world_mut()
+            .run_system_once(
+                move |mut q: Query<&mut RemoteMotion>,
+                      mut commands: Commands,
+                      mut landings: MessageWriter<HardLanding>| {
+                    let mut rm = q.get_mut(by_packet).unwrap();
+                    super::apply_move(
+                        by_packet,
+                        &on_floor,
+                        &mut rm,
+                        speeds(),
+                        0.0,
+                        &mut commands,
+                        &mut landings,
+                    );
+                },
+            )
+            .unwrap();
+        let mut m = app.world_mut().resource_mut::<Messages<HardLanding>>();
+        let drops: Vec<_> = m.drain().map(|l| l.descent).collect();
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!((drops[0] - 12.0 - climb).abs() < 1.0e-3, "{drops:?}");
     }
 
     /// A swimmer's stroke goes through the world (`0x6341b6` → `0x634640`): a wall stops it, the

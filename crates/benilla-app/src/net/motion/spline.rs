@@ -1217,10 +1217,11 @@ pub(in crate::net) fn ground_clamp_creatures(
                 );
                 let st = &fall.body.st;
                 if !fall.airborne() {
-                    landings.write(crate::creature_anim::HardLanding {
+                    landings.write(crate::creature_anim::HardLanding::new(
                         entity,
-                        descent: st.f7c - st.pos[2],
-                    });
+                        st.f7c - st.pos[2],
+                        st.fa0,
+                    ));
                 }
                 // A lip can turn the body aside, so the whole position is the step's.
                 let at = wow_to_bevy(st.pos);
@@ -2148,6 +2149,17 @@ mod under_floor {
         assert!(
             state(&app, npc).is_none() && (y - (TERRAIN_Y + 1.0)).abs() < 1.0e-3,
             "{y}"
+        );
+        let landed = app
+            .world_mut()
+            .resource_mut::<bevy::ecs::message::Messages<crate::creature_anim::HardLanding>>()
+            .drain()
+            .last()
+            .expect("a landing");
+        assert!(
+            (landed.descent - (apex - 1.0)).abs() < 1.0e-3,
+            "from the top of the launch: {}",
+            landed.descent
         );
 
         // Hovering by its block's word alone, it drops when that word loses the bit.

@@ -32,12 +32,13 @@ pub(super) fn drive(
             crate::creature_anim::swim_body_rotation(player.model_yaw, move_flags_now, swim_pitch);
         // The landing predictor (`0x602d00`) plays a hard landing's grunt and dust this frame;
         // the server's `SMSG_ENVIRONMENTALDAMAGELOG` dust follows a round trip later, as in the
-        // reference. `fall_start_y` still holds this arc's launch height.
+        // reference. `fall_start_y` and `jump_zspeed` are still this arc's launch.
         if landed {
-            hard_landing.write(crate::creature_anim::HardLanding {
+            hard_landing.write(crate::creature_anim::HardLanding::new(
                 entity,
-                descent: player.fall_start_y - player.pos.y,
-            });
+                player.fall_start_y - player.pos.y,
+                -player.jump_zspeed,
+            ));
         }
         // `0x50f880` picks the swim pivot preset off the camera target's own SWIMMING bit, read
         // from the pitch's word so the two agree on the frame the water starts.

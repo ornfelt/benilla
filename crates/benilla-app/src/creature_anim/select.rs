@@ -112,8 +112,9 @@ pub(crate) mod move_flags {
     /// `MOVEFLAG_WATERWALKING`: liquid is walkable ground; read by the liquid-mask selector
     /// `0x6315f0` (`0x63160d`, only when not swimming) and the opcode 0x22 apply `0x61a430`.
     pub const WATER_WALKING: u32 = 0x1000_0000;
-    /// `MOVEFLAG_SAFE_FALL`, feather fall: its one effect is the terminal fall speed (`0x7c5d23`),
-    /// 7.0 yd/s (`[0x87d898]`) instead of 60.148 (`[0x87d894]`).
+    /// `MOVEFLAG_SAFE_FALL`, feather fall: the terminal fall speed (`0x7c5d23`) is 7.0 yd/s
+    /// (`[0x87d898]`) instead of 60.148 (`[0x87d894]`), no time or height latches [`FALLING_FAR`]
+    /// (`0x633243`), and the landing is a soft one (`0x602d48`).
     pub const SAFE_FALL: u32 = 0x2000_0000;
     /// `MOVEFLAG_HOVER`: the body rests 1.0 yd above the ground (Levitate): the walk resolver
     /// `0x6367b0` adds the `[0x7ff9d8]` offset and the step-down reach widens by it (`0x633e35`).
