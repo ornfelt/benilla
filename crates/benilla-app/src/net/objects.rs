@@ -1376,7 +1376,7 @@ struct Lateness<'a, 'w, 's> {
 /// position at the packet (`0x7c6420` at `0x618dfc`), the late start's catch-up steps it on by
 /// its lateness (`0x618bb0` at `0x618e5d`), and a unit's position reads the result at the call
 /// (`0x5f1f10`), so a listener later in the frame reads the unit where this packet put it. Aboard,
-/// the composed pose, as [`crate::transport::compose_riders`] carries it; the display facing and
+/// from and to the composed pose, as [`crate::transport::compose_riders`] carries it; the display facing and
 /// the frame's dead-reckoning stay frame time ([`crate::net::extrapolate_remote_units`]).
 #[allow(clippy::too_many_arguments)] // the pose, its lateness and what each writes to
 fn seat_arrival(
@@ -1388,37 +1388,52 @@ fn seat_arrival(
     transforms: &mut Query<&mut Transform>,
     stores: &Query<&mut ObjectStore>,
     landings: &mut MessageWriter<crate::creature_anim::HardLanding>,
+    commands: &mut Commands,
 ) {
-    let deck = aboard(mv.transport.as_ref(), index, transforms, stores);
+    use crate::net::motion::MoverFrame;
+    let seat = aboard(mv.transport.as_ref(), index, transforms, stores);
+    let frame = match &mv.transport {
+        None => MoverFrame::World,
+        Some(t) => index
+            .0
+            .get(&t.guid)
+            .filter(|&&deck| seat.is_some() && late.world.is_some_and(|w| w.steps_riders(deck)))
+            .and_then(|&deck| transforms.get(deck).ok())
+            .map_or(MoverFrame::Held, |at| MoverFrame::Deck {
+                guid: t.guid,
+                at: *at,
+            }),
+    };
     let Ok(mut t) = transforms.get_mut(e) else {
         return;
     };
-    match deck {
-        Some((world, yaw)) => {
-            t.translation = world;
-            t.rotation = Quat::from_rotation_y(yaw);
-            rm.wow_pos = bevy_to_wow(world);
-            rm.orientation = yaw;
-        }
-        None => {
-            let modes = rm.flags | late.granted;
-            let riding = mv.transport.is_some();
-            catch_up(
-                e,
-                rm,
-                late.late_ms,
-                late.speeds,
-                modes,
-                late.owner,
-                riding,
-                late.world,
-                landings,
-            );
-            let at = benilla_assets::coords::wow_to_bevy(rm.wow_pos);
-            if t.translation != at {
-                t.translation = at;
-            }
-        }
+    if let Some((world, yaw)) = seat {
+        t.rotation = Quat::from_rotation_y(yaw);
+        rm.wow_pos = bevy_to_wow(world);
+        rm.orientation = yaw;
+    }
+    let modes = rm.flags | late.granted;
+    let stepped = catch_up(
+        e,
+        rm,
+        late.late_ms,
+        late.speeds,
+        modes,
+        late.owner,
+        frame,
+        late.world,
+        landings,
+    );
+    let at = benilla_assets::coords::wow_to_bevy(rm.wow_pos);
+    if t.translation != at {
+        t.translation = at;
+    }
+    if let (true, MoverFrame::Deck { guid, at: deck }) = (stepped, frame) {
+        commands.entity(e).insert(crate::transport::TransportRider {
+            transport_guid: guid,
+            local_pos: crate::transport::off_the_world(&deck, at),
+            local_orientation: rm.orientation - deck.rotation.to_euler(EulerRot::YXZ).0,
+        });
     }
 }
 
@@ -1536,7 +1551,7 @@ fn unit_move(
                     ..late(now_ms)
                 };
                 seat_arrival(
-                    e, &mv, &mut rm, on_time, index, transforms, stores, landings,
+                    e, &mv, &mut rm, on_time, index, transforms, stores, landings, commands,
                 );
                 return;
             }
@@ -1565,6 +1580,7 @@ fn unit_move(
                     transforms,
                     stores,
                     landings,
+                    commands,
                 );
             } else {
                 // Fire-times are monotone per unit, so the queue stays ordered.
@@ -1628,6 +1644,7 @@ fn unit_move(
                     transforms,
                     stores,
                     landings,
+                    commands,
                 );
             } else {
                 trace_relay(guid, &mv, &rm.relay, now_ms, 0, RelayOutcome::Queued);

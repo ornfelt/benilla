@@ -515,10 +515,14 @@ pub(crate) fn send_heartbeat(sender: &Sender<ClientCommand>, player: &mut Player
 }
 
 /// The jump tail, on every airborne packet: the take-off vertical speed and the horizontal
-/// velocity frozen at take-off, in world XY.
+/// velocity frozen at take-off, its heading in the frame the mover's `+0x68` is in, which the
+/// reference writes raw (`0x7c63ec`): the deck's aboard a transport, else the world's.
 fn jump_tail(player: &Player, wire_flags: u32, facing: f32) -> Option<JumpInfo> {
     (wire_flags & move_flags::FALLING != 0).then(|| {
-        let v = bevy_to_wow(player.horiz_vel); // WoW velocity [vx, vy, 0] (the transform is linear)
+        let deck_yaw = player.ride.as_ref().map_or(0.0, |r| r.boat_yaw);
+        let facing = facing - deck_yaw;
+        // WoW velocity [vx, vy, 0] (the transform is linear).
+        let v = bevy_to_wow(bevy::math::Quat::from_rotation_y(-deck_yaw) * player.horiz_vel);
         let xy = v[0].hypot(v[1]);
         let (cos_angle, sin_angle) = if xy > 1.0e-4 {
             (v[0] / xy, v[1] / xy)
@@ -1866,6 +1870,36 @@ mod tests {
         };
         assert_eq!(flags, move_flags::ON_TRANSPORT);
         assert_eq!(transport.map(|t| t.guid), Some(0x1F));
+    }
+
+    /// The jump tail's heading is the mover's `+0x68` raw (`0x7c63ec`), aboard a transport the
+    /// deck's: a run north off a deck facing west leaves to the deck's right.
+    #[test]
+    fn a_jump_aboard_sends_its_heading_in_the_decks_frame() {
+        use std::f32::consts::FRAC_PI_2;
+        let mut player = Player {
+            horiz_vel: bevy::prelude::Vec3::new(0.0, 0.0, -7.0),
+            ..Default::default()
+        };
+        let tail = |p: &Player| {
+            let j = jump_tail(p, move_flags::FALLING, 0.0).expect("airborne");
+            (j.cos_angle, j.sin_angle)
+        };
+        let (c, s) = tail(&player);
+        assert!((c - 1.0).abs() < 1.0e-5 && s.abs() < 1.0e-5, "{c} {s}");
+        player.ride = Some(super::super::state::PlayerRide {
+            entity: bevy::ecs::entity::Entity::PLACEHOLDER,
+            guid: 0x1F,
+            local_pos: bevy::math::Vec3::ZERO,
+            boat_yaw: FRAC_PI_2,
+            placed: true,
+        });
+        let (c, s) = tail(&player);
+        assert!(c.abs() < 1.0e-5 && (s + 1.0).abs() < 1.0e-5, "{c} {s}");
+        // A standing jump takes the facing, the deck's too.
+        player.horiz_vel = bevy::math::Vec3::ZERO;
+        let (c, s) = tail(&player);
+        assert!(c.abs() < 1.0e-5 && (s + 1.0).abs() < 1.0e-5, "{c} {s}");
     }
 
     #[test]

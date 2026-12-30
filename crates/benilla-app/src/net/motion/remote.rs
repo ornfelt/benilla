@@ -1,7 +1,8 @@
 //! Remote-player dead-reckoning from relayed `MSG_MOVE_*`: flag-driven locomotion between the
 //! 500 ms heartbeats, and a jump played locally as a ballistic arc.
 
-use benilla_assets::coords::wow_to_bevy;
+use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
+use benilla_collision::assemble::Body;
 use benilla_protocol::{JumpInfo, MoveSpeeds};
 use bevy::prelude::*;
 use bevy::time::Real;
@@ -28,7 +29,8 @@ pub(crate) struct RemoteMotion {
     pub(crate) speed: f32,
     /// Yd/s, +Z up, while airborne; `0` on the ground.
     pub(crate) vertical_velocity: f32,
-    /// The launch's `(cos, sin) * xyspeed`, frozen for the arc; `[0; 2]` on the ground.
+    /// The launch's `(cos, sin) * xyspeed`, frozen for the arc; `[0; 2]` on the ground. Aboard a
+    /// transport it is in the deck's frame, as the wire sends it (`0x7c63ec`).
     pub(crate) jump_xy_vel: [f32; 2],
     /// This arc's start height (`+0x7c`), which every airborne apply re-derives from the packet
     /// ([`FallHeight::airborne`]); `None` on the ground. On landing, its drop to the landing is
@@ -117,6 +119,100 @@ impl FallHeight {
             (Some((from, start)), Some((to, end))) if from == to => start - end,
             _ => self.world_z - landing.world_z,
         }
+    }
+}
+
+/// The frame a relayed mover's reference state is in: the world's, or its transport's, where the
+/// reference keeps a rider's position, heading and fall start (`+0x10`, `+0x68`, `+0x7c`) and
+/// steps it like any mover, the swept query mapping it out by the transport's matrix (`0x6338f0`).
+/// Here the step runs in the world against the deck where it stands, as our own body's does
+/// (`benilla_collision::assemble`), and [`RemoteBody`], `jump_xy_vel` and `fall_start` go back into
+/// the deck's frame after it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::net) enum MoverFrame {
+    World,
+    Deck {
+        guid: u64,
+        at: Transform,
+    },
+    /// Aboard a transport with no deck to step on ([`PosedDeck`]): the mover is not resolved, as
+    /// the tick skips one flagged 0x8000000 (`0x615b4d`).
+    Held,
+}
+
+impl MoverFrame {
+    fn yaw(&self) -> f32 {
+        match self {
+            Self::Deck { at, .. } => yaw_of(at.rotation),
+            _ => 0.0,
+        }
+    }
+
+    /// A horizontal vector of this frame in the world's.
+    fn turn_out(&self, v: [f32; 2]) -> [f32; 2] {
+        match self {
+            Self::Deck { .. } => turned(v, self.yaw()),
+            _ => v,
+        }
+    }
+
+    /// A world horizontal vector in this frame.
+    fn turn_in(&self, v: [f32; 2]) -> [f32; 2] {
+        match self {
+            Self::Deck { .. } => turned(v, -self.yaw()),
+            _ => v,
+        }
+    }
+
+    /// `body`, kept in this frame, in the world's; its position is the step's to set.
+    fn body_out(&self, mut body: Body) -> Body {
+        if let Self::Deck { at, .. } = self {
+            let z = at.translation.y;
+            body.st.f7c += z;
+            body.floor += z;
+            turn_body(&mut body, |v| self.turn_out(v));
+        }
+        body
+    }
+
+    /// [`Self::body_out`]'s inverse, the position with it.
+    fn body_in(&self, mut body: Body) -> Body {
+        if let Self::Deck { at, .. } = self {
+            let z = at.translation.y;
+            body.st.pos = crate::transport::off_the_world(at, wow_to_bevy(body.st.pos));
+            body.st.f7c -= z;
+            body.floor -= z;
+            turn_body(&mut body, |v| self.turn_in(v));
+        }
+        body
+    }
+
+    /// The world pose a queued move of this mover's own frame names, the pre-fire reconcile's
+    /// target; `None` for one of another frame, which arms none (`0x619054`, `0x6190c5`).
+    fn target(&self, mv: &RelayMove) -> Option<([f32; 3], f32)> {
+        match (self, &mv.transport) {
+            (Self::World, None) => Some((mv.position, mv.orientation)),
+            (Self::Deck { guid, at }, Some(t)) if t.guid == *guid => {
+                let (pos, yaw) =
+                    crate::transport::on_deck(at, [t.pos.x, t.pos.y, t.pos.z], t.orientation);
+                Some((bevy_to_wow(pos), yaw))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `v` turned `yaw` about up, WoW axes.
+fn turned([x, y]: [f32; 2], yaw: f32) -> [f32; 2] {
+    let (s, c) = yaw.sin_cos();
+    [x * c - y * s, x * s + y * c]
+}
+
+/// Turns every horizontal direction `body` keeps between steps.
+fn turn_body(body: &mut Body, turn: impl Fn([f32; 2]) -> [f32; 2]) {
+    [body.st.f68, body.st.f6c] = turn([body.st.f68, body.st.f6c]);
+    for v in [&mut body.st.support, &mut body.support_pt] {
+        [v[0], v[1]] = turn([v[0], v[1]]);
     }
 }
 
@@ -339,13 +435,17 @@ pub(in crate::net) fn apply_move(
 ) {
     use crate::creature_anim::move_flags::FALLING;
     // A transport-local pose, re-anchored each frame by `compose_riders`; no tail means off.
-    match &ev.transport {
-        Some(t) => {
-            commands.entity(e).insert(crate::transport::TransportRider {
-                transport_guid: t.guid,
-                local_pos: [t.pos.x, t.pos.y, t.pos.z],
-                local_orientation: t.orientation,
-            });
+    let rider = ev
+        .transport
+        .as_ref()
+        .map(|t| crate::transport::TransportRider {
+            transport_guid: t.guid,
+            local_pos: [t.pos.x, t.pos.y, t.pos.z],
+            local_orientation: t.orientation,
+        });
+    match &rider {
+        Some(rider) => {
+            commands.entity(e).insert(rider.clone());
         }
         None => {
             commands
@@ -400,17 +500,15 @@ pub(in crate::net) fn apply_move(
     rm.last_apply_pos = ev.position;
     // The move re-seeds the mover's reference body ([`reckon`] rebuilds it from the move).
     rm.body = None;
-    // A rider's deck-local pose is not stepped, so a fall started here would never land.
-    if ev.transport.is_none() {
-        match ev.verb {
-            benilla_protocol::RelayVerb::Hover => {
-                rm.start_fall(rm.flags & move_flags::HOVER != 0, speeds, rm.flags);
-            }
-            benilla_protocol::RelayVerb::WaterWalk if rm.flags & move_flags::WATER_WALKING == 0 => {
-                rm.start_fall(false, speeds, rm.flags);
-            }
-            _ => {}
+    match ev.verb {
+        benilla_protocol::RelayVerb::Hover => {
+            let launch = rm.flags & move_flags::HOVER != 0;
+            rm.start_fall(launch, speeds, rm.flags, rider.as_ref());
         }
+        benilla_protocol::RelayVerb::WaterWalk if rm.flags & move_flags::WATER_WALKING == 0 => {
+            rm.start_fall(false, speeds, rm.flags, rider.as_ref());
+        }
+        _ => {}
     }
 }
 
@@ -462,7 +560,8 @@ pub(in crate::net) fn drain_pending_moves(
 /// A remote mover's reference body (`CMovement`'s collision fields), kept between frames for what
 /// the wire does not carry: the steep-support bit and its anchor `+0x80`, and a fall the body
 /// started or ended on its own. Each applied move drops it ([`apply_move`]), and the next step
-/// rebuilds it from the move ([`reckon`]).
+/// rebuilds it from the move ([`reckon`]). Aboard a transport it is in the deck's frame
+/// ([`MoverFrame`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RemoteBody {
     pub(crate) body: benilla_collision::assemble::Body,
@@ -485,6 +584,21 @@ pub(in crate::net) struct MoverWorld<'w, 's> {
             Option<&'static crate::entities::CollisionHeight>,
         ),
     >,
+    decks: Query<'w, 's, (), PosedDeck>,
+}
+
+/// A transport whose model is in: a mover boarding one still loading is flagged 0x8000000 until
+/// its entity is ready (`0x5f55a7`, `0x5f5ffb`), and the tick skips it.
+type PosedDeck = (
+    With<crate::transport::Transport>,
+    With<avian3d::prelude::Collider>,
+);
+
+impl MoverWorld<'_, '_> {
+    /// Whether `deck` steps the movers aboard it.
+    pub(in crate::net) fn steps_riders(&self, deck: Entity) -> bool {
+        self.decks.contains(deck)
+    }
 }
 
 /// One dead-reckoned step of a remote mover ([`reckon`]).
@@ -498,6 +612,8 @@ pub(in crate::net) struct Reckoned {
     /// The reference body after the step, for the caller to keep ([`RemoteBody`]); `None` when
     /// the step was not resolved.
     pub(in crate::net) body: Option<RemoteBody>,
+    /// The frame `body` is in.
+    pub(in crate::net) frame: MoverFrame,
 }
 
 /// `rm`'s step over `dt` from where it stands: its flags' advance ([`RemoteMotion::advance`]) gives
@@ -510,8 +626,9 @@ pub(in crate::net) struct Reckoned {
 /// and the per-mover tick (`0x6166f5`) both bail on `0x20ff`, which also keeps a standing mover
 /// from sinking where a WMO floor collider has not attached yet. A swimmer keeps the vertical of its
 /// pitched heading (`0x616cfa`) and goes to the free-move resolver (`0x6341b6` → `0x634640`), which
-/// slides it along walls and the bed; it rises no higher than the water's rest line. A rider (a
-/// deck-local pose) is not resolved; with no `world`, nothing is.
+/// slides it along walls and the bed; it rises no higher than the water's rest line. A rider steps
+/// alike, from its world pose on the deck as it stands (`frame`); with no `world`, nothing is
+/// resolved.
 /// `modes` is the whole flags word, granted modes included; `owner` what its unit says of it.
 #[allow(clippy::too_many_arguments)] // the step's whole input
 pub(in crate::net) fn reckon(
@@ -520,28 +637,31 @@ pub(in crate::net) fn reckon(
     speeds: MoveSpeeds,
     modes: u32,
     owner: crate::player::MoverOwner,
-    riding: bool,
+    frame: MoverFrame,
     dt: std::time::Duration,
     world: Option<&MoverWorld>,
 ) -> Reckoned {
     let dt_s = dt.as_secs_f32();
-    let (mut pos, orientation, mut vertical_velocity, speed) = rm.advance(speeds, dt_s);
+    let (mut pos, orientation, mut vertical_velocity, speed) = rm.advance_in(&frame, speeds, dt_s);
     let mut held = 0.0f32;
     let afloat = rm.flags & move_flags::SWIMMING != 0;
     let integrating = rm.flags & move_flags::INTEGRATED != 0 || idle_gate_disabled();
-    let resolver = world.filter(|_| integrating && !riding && !flat_extrapolation());
+    let resolver =
+        world.filter(|_| integrating && frame != MoverFrame::Held && !flat_extrapolation());
     let mut kept = None;
     if let Some(MoverWorld {
         world,
         liquid,
         bodies,
+        ..
     }) = resolver
     {
         let (size, height) = bodies.get(e).unwrap_or((None, None));
         let size = size.copied().unwrap_or_default();
-        let (mut body, carry) = rm
-            .body
-            .map_or_else(|| (body_from_move(rm), 0.0), |b| (b.body, b.carry_ms));
+        let (mut body, carry) = rm.body.map_or_else(
+            || (body_from_move(rm, &frame), 0.0),
+            |b| (frame.body_out(b.body), b.carry_ms),
+        );
         body.st.pos = rm.wow_pos;
         body.st.radius = size.radius;
         body.height = height.copied().unwrap_or_default().0;
@@ -617,7 +737,7 @@ pub(in crate::net) fn reckon(
             0.0
         };
         kept = Some(RemoteBody {
-            body,
+            body: frame.body_in(body),
             carry_ms: carry_out,
         });
     }
@@ -628,14 +748,15 @@ pub(in crate::net) fn reckon(
         speed,
         held,
         body: kept,
+        frame,
     }
 }
 
 /// A remote mover's reference body as its last applied move leaves it: the pose and flags, a
 /// fall's launch speed, clock and start height as `0x7c6490` stores them, by which the body
-/// latches falling far (`0x633240`), and its frozen horizontal.
-fn body_from_move(rm: &RemoteMotion) -> benilla_collision::assemble::Body {
-    let mut body = benilla_collision::assemble::Body::default();
+/// latches falling far (`0x633240`), and its frozen horizontal, all in the world's frame.
+fn body_from_move(rm: &RemoteMotion, frame: &MoverFrame) -> Body {
+    let mut body = Body::default();
     body.st.pos = rm.wow_pos;
     body.floor = rm.wow_pos[2];
     body.support_pt = [0.0, 0.0, 1.0];
@@ -644,12 +765,20 @@ fn body_from_move(rm: &RemoteMotion) -> benilla_collision::assemble::Body {
         body.st.flags = rm.flags & (move_flags::FALLING | 0x4000);
         body.st.fa0 = rm.arc.zspeed;
         body.st.f78 = rm.arc.ms as i32;
-        body.st.f7c = rm.fall_start.map_or(rm.wow_pos[2], |f| f.world_z);
-        let speed = rm.jump_xy_vel[0].hypot(rm.jump_xy_vel[1]);
+        body.st.f7c = rm
+            .fall_start
+            .map_or(rm.wow_pos[2], |f| match (frame, f.aboard) {
+                (MoverFrame::Deck { guid, at }, Some((from, z))) if from == *guid => {
+                    z + at.translation.y
+                }
+                _ => f.world_z,
+            });
+        let [x, y] = frame.turn_out(rm.jump_xy_vel);
+        let speed = x.hypot(y);
         body.st.f84 = speed;
         if speed > 0.0 {
-            body.st.f68 = rm.jump_xy_vel[0] / speed;
-            body.st.f6c = rm.jump_xy_vel[1] / speed;
+            body.st.f68 = x / speed;
+            body.st.f6c = y / speed;
         }
     }
     body
@@ -676,9 +805,7 @@ pub(in crate::net) fn owner_of<'a>(
 /// then steps it on from there. Only a direction bit adds the lateness to the step's elapsed time
 /// (`0x618bdb` → `0x618be0`), so a mover falling without one steps 0 ms (`0x7c5360` returns at
 /// once for 0). The lateness is at most 500 ms: a due fire-time is at or before the clock, and
-/// its skew at least −500 (`@0x618d49`). A rider's deck-local pose is not dead-reckoned
-/// ([`crate::transport::compose_riders`]), so it is not caught up either. Returns whether it
-/// stepped.
+/// its skew at least −500 (`@0x618d49`). Returns whether it stepped.
 pub(in crate::net) fn catch_up(
     e: Entity,
     rm: &mut RemoteMotion,
@@ -686,15 +813,15 @@ pub(in crate::net) fn catch_up(
     speeds: MoveSpeeds,
     modes: u32,
     owner: crate::player::MoverOwner,
-    riding: bool,
+    frame: MoverFrame,
     world: Option<&MoverWorld>,
     landings: &mut MessageWriter<crate::creature_anim::HardLanding>,
 ) -> bool {
-    if late_ms <= 0.0 || rm.flags & move_flags::ANY_MOVE == 0 || riding {
+    if late_ms <= 0.0 || rm.flags & move_flags::ANY_MOVE == 0 || frame == MoverFrame::Held {
         return false;
     }
     let late = std::time::Duration::from_secs_f64(late_ms / 1000.0);
-    let step = reckon(e, rm, speeds, modes, owner, false, late, world);
+    let step = reckon(e, rm, speeds, modes, owner, frame, late, world);
     if let Some((drop, zspeed)) = rm.keep_step(&step) {
         landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
     }
@@ -705,47 +832,105 @@ pub(in crate::net) fn catch_up(
     true
 }
 
-/// Dead-reckons every remote mover each frame from its flags, then resolves the step against the
-/// world ([`reckon`]). The wire has no blocked bit: a mover held by a wall is held by ours. Real
-/// time, the clock the fire-times are on.
-#[allow(clippy::type_complexity)]
+/// Dead-reckons every remote mover in the world's frame each frame from its flags, then resolves
+/// the step against the world ([`reckon`]). The wire has no blocked bit: a mover held by a wall is
+/// held by ours. Real time, the clock the fire-times are on.
 pub(in crate::net) fn extrapolate_remote_units(
-    time: Res<Time<Real>>,
-    mut commands: Commands,
-    world: MoverWorld,
-    // The units a charmed mover's `0x5fa550` follows its charm chain through.
-    units: Query<&crate::net::ObjectStore>,
-    index: Option<Res<crate::net::GuidIndex>>,
-    mut landings: MessageWriter<crate::creature_anim::HardLanding>,
-    // The runaway watch's last reported silent second per mover.
-    mut warned: Local<bevy::platform::collections::HashMap<Entity, u32>>,
-    // When each mover last wrote a `rem` line.
-    mut sampled: Local<bevy::platform::collections::HashMap<Entity, f64>>,
-    mut q: Query<
+    movers: RemoteMovers<Without<crate::transport::TransportRider>>,
+) {
+    step_movers(movers);
+}
+
+/// [`extrapolate_remote_units`] for the movers aboard a transport, once the decks stand where this
+/// frame puts them: the reference's tick moves the transports first (`0x616820` → `0x630970`), then
+/// steps the listed movers (`0x61683b` → `0x615b10`), a rider among them, boarding taking it off
+/// no list but its last transport's (link `+0x8`, `0x5f5508`; the mover list's is `+0x0`).
+pub(crate) fn extrapolate_riders(movers: RemoteMovers<With<crate::transport::TransportRider>>) {
+    step_movers(movers);
+}
+
+/// The remote movers of one frame, by `F`, and what their step reads and writes.
+#[derive(bevy::ecs::system::SystemParam)]
+#[allow(clippy::type_complexity)] // one system's full input set
+pub(crate) struct RemoteMovers<'w, 's, F: bevy::ecs::query::QueryFilter + 'static> {
+    time: Res<'w, Time<Real>>,
+    commands: Commands<'w, 's>,
+    world: MoverWorld<'w, 's>,
+    /// The units a charmed mover's `0x5fa550` follows its charm chain through.
+    units: Query<'w, 's, &'static crate::net::ObjectStore>,
+    index: Option<Res<'w, crate::net::GuidIndex>>,
+    /// The decks a rider steps on.
+    decks: Query<'w, 's, &'static Transform, PosedDeck>,
+    landings: MessageWriter<'w, crate::creature_anim::HardLanding>,
+    /// The runaway watch's last reported silent second per mover.
+    warned: Local<'s, bevy::platform::collections::HashMap<Entity, u32>>,
+    /// When each mover last wrote a `rem` line.
+    sampled: Local<'s, bevy::platform::collections::HashMap<Entity, f64>>,
+    movers: Query<
+        'w,
+        's,
         (
             Entity,
-            &mut Transform,
-            &mut RemoteMotion,
-            Option<&UnitSpeeds>,
-            Option<&mut crate::creature_anim::BodyTwist>,
+            &'static mut Transform,
+            &'static mut RemoteMotion,
+            Option<&'static UnitSpeeds>,
+            Option<&'static mut crate::creature_anim::BodyTwist>,
             Has<super::FacingStep>,
-            Has<crate::transport::TransportRider>,
+            Option<&'static mut crate::transport::TransportRider>,
+            // The body we steer is no rider of `compose_riders`: its deck is not this step's.
+            Has<crate::net::Embodied>,
             // Trace-only: joins a `rem` line to its `rly` lines.
-            Option<&crate::net::Guid>,
+            Option<&'static crate::net::Guid>,
             // Modes from `SMSG_SPLINE_MOVE_*`, which vmangos sends only for a unit it drives; a
             // player's ride the pose, so the union is the reference's one `CMovement+0x40` word.
-            Option<&crate::net::UnitMoveModes>,
+            Option<&'static crate::net::UnitMoveModes>,
             // Whose standing facing the display smoother turns ([`super::facing::smoothed`]).
-            Option<&crate::net::NetEntity>,
-            Option<&crate::net::ObjectStore>,
+            Option<&'static crate::net::NetEntity>,
+            Option<&'static crate::net::ObjectStore>,
         ),
-        (Without<Spline>, Without<ActiveMover>),
+        (
+            Without<Spline>,
+            Without<ActiveMover>,
+            Without<crate::transport::Transport>,
+            F,
+        ),
     >,
-) {
+}
+
+fn step_movers<F: bevy::ecs::query::QueryFilter + 'static>(movers: RemoteMovers<F>) {
+    let RemoteMovers {
+        time,
+        mut commands,
+        world,
+        units,
+        index,
+        decks,
+        mut landings,
+        mut warned,
+        mut sampled,
+        movers: mut q,
+    } = movers;
     use crate::creature_anim::{ease_strafe_yaw, strafe_body_offset, wrap_pi};
     let frame_dt = time.delta_secs();
     let now_ms = time.elapsed_secs_f64() * 1000.0;
-    for (e, mut t, mut rm, speeds, twist, latched, riding, guid, granted, net, store) in &mut q {
+    for (e, mut t, mut rm, speeds, twist, latched, rider, embodied, guid, granted, net, store) in
+        &mut q
+    {
+        // Pushed off its lift this frame, it steps in the world from the next.
+        if rider.as_ref().is_some_and(|r| r.left()) {
+            continue;
+        }
+        let frame = match rider.as_deref() {
+            None => MoverFrame::World,
+            Some(r) => index
+                .as_deref()
+                .filter(|_| !embodied)
+                .and_then(|i| decks.get(*i.0.get(&r.transport_guid)?).ok())
+                .map_or(MoverFrame::Held, |at| MoverFrame::Deck {
+                    guid: r.transport_guid,
+                    at: *at,
+                }),
+        };
         // The window this mover steps: the frame's, or its rest past a move the tick fired in it.
         let step = match rm.fired_at_ms.take() {
             Some(fired) => {
@@ -773,14 +958,14 @@ pub(in crate::net) fn extrapolate_remote_units(
             }
         }
         let s = speeds.map_or_else(MoveSpeeds::default, |u| u.0);
-        let prev = rm.wow_pos;
+        let (prev, faced) = (rm.wow_pos, rm.orientation);
         // `modes` is the whole flags word and feeds the step's support; its gate reads only the
         // pose's bits.
         let modes = rm.flags | granted.map_or(0, |m| m.0);
         let owner = owner_of(store, |guid| {
             units.get(*index.as_deref()?.0.get(&guid)?).ok()
         });
-        let reckoned = reckon(e, &rm, s, modes, owner, riding, step, Some(&world));
+        let reckoned = reckon(e, &rm, s, modes, owner, frame, step, Some(&world));
         if let Some((drop, zspeed)) = rm.keep_step(&reckoned) {
             landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
         }
@@ -796,12 +981,15 @@ pub(in crate::net) fn extrapolate_remote_units(
         // (`0x619090`); a teleport arms neither (`@0x61904b`, `@0x6190bb`).
         if let Some(ev) = rm.pending.front() {
             let remaining_s = ((ev.fire_ms - now_ms) / 1000.0) as f32;
-            if remaining_s > 0.0 && ev.mv.reconciles() {
-                orientation = facing_lerp(orientation, ev.mv.orientation, dt, remaining_s);
+            let target = frame
+                .target(&ev.mv)
+                .filter(|_| remaining_s > 0.0 && ev.mv.reconciles());
+            if let Some((to, facing)) = target {
+                orientation = facing_lerp(orientation, facing, dt, remaining_s);
                 // Predicted from the pre-frame state to the fire-time.
-                let (predicted, ..) = rm.advance(s, dt + remaining_s);
+                let (predicted, ..) = rm.advance_in(&frame, s, dt + remaining_s);
                 let swimming = ev.mv.flags & move_flags::SWIMMING != 0;
-                pos = reconcile_lerp(pos, predicted, ev.mv.position, swimming, dt, remaining_s);
+                pos = reconcile_lerp(pos, predicted, to, swimming, dt, remaining_s);
             }
         }
         // A standing creature's facing is the display smoother's, its rows 2 to 9
@@ -835,6 +1023,16 @@ pub(in crate::net) fn extrapolate_remote_units(
         rm.orientation = orientation;
         rm.vertical_velocity = vertical_velocity;
         rm.speed = speed;
+        // The deck carries the rider on from where the step left it. A pose the step left alone
+        // stays the packet's own floats.
+        if let (MoverFrame::Deck { at, .. }, Some(mut rider)) = (&frame, rider) {
+            if pos != prev {
+                rider.local_pos = crate::transport::off_the_world(at, wow_to_bevy(pos));
+            }
+            if orientation != faced {
+                rider.local_orientation = orientation - frame.yaw();
+            }
+        }
         if benilla_assets::trace::enabled()
             && sampled
                 .get(&e)
@@ -960,9 +1158,15 @@ impl RemoteMotion {
         self.arc = FallArc::default();
         if falls {
             self.jump_xy_vel = [st.f68 * st.f84, st.f6c * st.f84];
-            self.fall_start = Some(FallHeight {
-                world_z: st.f7c,
-                aboard: None,
+            self.fall_start = Some(match step.frame {
+                MoverFrame::Deck { guid, at } => FallHeight {
+                    world_z: st.f7c + at.translation.y,
+                    aboard: Some((guid, st.f7c)),
+                },
+                _ => FallHeight {
+                    world_z: st.f7c,
+                    aboard: None,
+                },
             });
             return None;
         }
@@ -974,31 +1178,39 @@ impl RemoteMotion {
     /// A lift's carrier push stopping this rider (`0x6345e3`-`0x634631`), its position already
     /// moved to the contact `at` (WoW): a fall from rest tried (`0x7c61c0`) and the transport left
     /// (`0x617100(0, 0)`) whether it started or not. `word` is the mover's whole flags word, the
-    /// granted modes with the relayed; `deck_z` the deck's height, by which the leave maps a fall
-    /// start kept in the deck's frame out to the world (`0x7c6790` → `0x7c6620`). Returns whether
-    /// the fall started.
+    /// granted modes with the relayed; `deck` the deck's pose, by which the leave maps a fall's
+    /// start and heading, kept in the deck's frame, out to the world (`0x7c6790` → `0x7c6620`).
+    /// Returns whether the fall started.
     pub(crate) fn push_off_transport(
         &mut self,
         at: [f32; 3],
-        deck_z: f32,
+        deck: &Transform,
         speeds: MoveSpeeds,
         word: u32,
     ) -> bool {
         self.wow_pos = at;
         self.flags &= !move_flags::ON_TRANSPORT;
         self.fall_start = self.fall_start.map(|f| FallHeight {
-            world_z: f.aboard.map_or(f.world_z, |(_, z)| z + deck_z),
+            world_z: f.aboard.map_or(f.world_z, |(_, z)| z + deck.translation.y),
             aboard: None,
         });
+        self.jump_xy_vel = turned(self.jump_xy_vel, yaw_of(deck.rotation));
         // The body was kept on the deck's frame, if at all: the next step rebuilds it here.
         self.body = None;
-        self.start_fall(false, speeds, word)
+        self.start_fall(false, speeds, word, None)
     }
 
     /// Starts a fall where the mover stands: from rest (`0x7c61c0`), refused to a word with a bit
     /// of 0x203800, or for `launch` the jump `0x7c6230(0)`, refused to a falling or rooted one
-    /// (`0x7c625c`). `word` is the whole flags word. Returns whether it started.
-    fn start_fall(&mut self, launch: bool, speeds: MoveSpeeds, word: u32) -> bool {
+    /// (`0x7c625c`). `word` is the whole flags word, `rider` the deck-local pose of a mover aboard,
+    /// whose fall is the deck's. Returns whether it started.
+    pub(super) fn start_fall(
+        &mut self,
+        launch: bool,
+        speeds: MoveSpeeds,
+        word: u32,
+        rider: Option<&crate::transport::TransportRider>,
+    ) -> bool {
         let refused = if launch {
             move_flags::FALLING | move_flags::ROOT
         } else {
@@ -1014,13 +1226,14 @@ impl RemoteMotion {
         };
         // `0x7c61f0`: FALLING set, 0x200000 and 0x4000000 cleared, the clock zeroed, the launch
         // stored, the anchor at the current height; the speed `+0x84` kept along the held bits.
-        self.jump_xy_vel = self.walk_velocity(speeds, self.orientation);
+        let facing = rider.map_or(self.orientation, |r| r.local_orientation);
+        self.jump_xy_vel = self.walk_velocity(speeds, facing);
         self.flags = (self.flags & 0xfbdf_ffff) | move_flags::FALLING;
         self.vertical_velocity = up;
         self.arc = FallArc { zspeed: -up, ms: 0 };
         self.fall_start = Some(FallHeight {
             world_z: self.wow_pos[2],
-            aboard: None,
+            aboard: rider.map(|r| (r.transport_guid, r.local_pos[2])),
         });
         self.body = None;
         true
@@ -1119,6 +1332,22 @@ impl RemoteMotion {
         }
         let base = crate::net::current_speed(&speeds, self.flags);
         v.map(|d| d * base / len)
+    }
+
+    /// [`Self::advance`] of a mover whose locked heading is in `frame`.
+    fn advance_in(
+        &self,
+        frame: &MoverFrame,
+        speeds: MoveSpeeds,
+        dt: f32,
+    ) -> ([f32; 3], f32, f32, f32) {
+        let (mut pos, facing, vertical, speed) = self.advance(speeds, dt);
+        if self.flags & move_flags::FALLING != 0 {
+            let [x, y] = frame.turn_out(self.jump_xy_vel);
+            pos[0] = self.wow_pos[0] + x * dt;
+            pos[1] = self.wow_pos[1] + y * dt;
+        }
+        (pos, facing, vertical, speed)
     }
 
     /// One frame of dead-reckoning: `(position, facing, vertical speed, horizontal speed)`.
@@ -1535,7 +1764,7 @@ mod on_its_body {
                         speeds(),
                         rm.flags,
                         owner,
-                        false,
+                        super::MoverFrame::World,
                         frame,
                         Some(&world),
                     );
@@ -1548,6 +1777,79 @@ mod on_its_body {
                 rm.clone()
             })
             .unwrap()
+    }
+
+    /// The reconcile takes a queued move's deck-local pose out by the deck, and only for a move of
+    /// the mover's own transport (`0x619054`, `0x6190c5`); a late one's catch-up steps aboard too.
+    #[test]
+    fn a_riders_queued_and_late_moves_are_its_decks() {
+        use super::MoverFrame;
+        let at = Transform::from_xyz(3.0, 0.0, 0.0)
+            .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
+        let deck = MoverFrame::Deck { guid: 9, at };
+        let mv = |guid: Option<u64>| super::super::relay::RelayMove {
+            wire_ms: 0,
+            position: [100.0; 3],
+            orientation: 0.0,
+            flags: 0,
+            pitch: 0.0,
+            fall_time: 0,
+            jump: None,
+            transport: guid.map(|guid| benilla_protocol::TransportPose {
+                guid,
+                pos: benilla_protocol::wire::Vector3d {
+                    x: 2.0,
+                    y: 0.0,
+                    z: 1.0,
+                },
+                orientation: 0.5,
+            }),
+            verb: benilla_protocol::RelayVerb::Pose,
+        };
+        // Bevy x 3 is WoW y −3, and the deck's +x is the world's +y.
+        let (pos, yaw) = deck.target(&mv(Some(9))).expect("its own deck's");
+        let want = [0.0, -1.0, 1.0];
+        assert!(pos.iter().zip(want).all(|(a, b)| (a - b).abs() < 1.0e-5));
+        assert!((yaw - 0.5 - std::f32::consts::FRAC_PI_2).abs() < 1.0e-5);
+        assert!(deck.target(&mv(Some(8))).is_none() && deck.target(&mv(None)).is_none());
+        assert!(MoverFrame::World.target(&mv(Some(9))).is_none());
+        assert_eq!(MoverFrame::World.target(&mv(None)), Some(([100.0; 3], 0.0)));
+
+        // Falling with a direction held, 100 ms late: along the deck-local heading.
+        let mut app = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)]);
+        let mut rm = mover(move_flags::FALLING | move_flags::FORWARD, [0.0, 0.0, 9.0]);
+        rm.jump_xy_vel = [5.0, 0.0];
+        let rm = app
+            .world_mut()
+            .run_system_once(
+                move |world: MoverWorld,
+                      mut landings: MessageWriter<crate::creature_anim::HardLanding>| {
+                    let mut late = |frame| {
+                        let mut rm = rm.clone();
+                        let word = rm.flags;
+                        super::catch_up(
+                            Entity::PLACEHOLDER,
+                            &mut rm,
+                            100.0,
+                            speeds(),
+                            word,
+                            PLAYER,
+                            frame,
+                            Some(&world),
+                            &mut landings,
+                        )
+                        .then_some(rm.wow_pos)
+                    };
+                    (late(deck), late(MoverFrame::Held))
+                },
+            )
+            .unwrap();
+        let pos = rm.0.expect("stepped");
+        assert!(
+            pos[0].abs() < 1.0e-3 && (pos[1] - 0.5).abs() < 1.0e-3,
+            "{pos:?}"
+        );
+        assert!(rm.1.is_none(), "no deck to step on");
     }
 
     /// The arc flies on the body (`0x634040` → `0x635b00`), which lands where the world stops it

@@ -980,9 +980,9 @@ pub(in crate::net) fn ground_clamp_creatures(
             Has<crate::net::Embodied>,
             // The mover state a re-grounded unit's dead-reckoning goes on from.
             Option<&mut crate::net::RemoteMotion>,
-            // A rider's pose is composed on its deck (`crate::transport::compose_riders`), so the
-            // clamp starts it no fall.
-            Has<crate::transport::TransportRider>,
+            // A rider's pose is composed on its deck (`crate::transport::compose_riders`), where its
+            // mover's own step falls it.
+            Option<&crate::transport::TransportRider>,
             // A create or movement block posed it this frame.
             Has<FromBlock>,
             // The unit's own collision size (`[CMovement+0xb0]`, `+0xb4`, `+0xb8`), which its walk
@@ -1250,7 +1250,10 @@ pub(in crate::net) fn ground_clamp_creatures(
             } else {
                 FALL_REFUSED
             };
-            let starts = starts && !rider && move_word & refused == 0;
+            let starts = starts && move_word & refused == 0;
+            if let (true, Some(_), Some(rm)) = (starts, rider, motion.as_deref_mut()) {
+                rm.start_fall(launch, Default::default(), move_word, rider);
+            }
             let up = if launch {
                 crate::player::JUMP_SPEED
             } else {
@@ -1264,7 +1267,8 @@ pub(in crate::net) fn ground_clamp_creatures(
                 epoch: epoch.get(),
                 modes: granted,
                 path: None,
-                fall: starts.then(|| IdleFall::start(t.translation, up, now_ms)),
+                fall: (starts && rider.is_none())
+                    .then(|| IdleFall::start(t.translation, up, now_ms)),
                 swam: false,
                 flew: false,
             };
@@ -1923,11 +1927,12 @@ mod under_floor {
 
     /// `0x7c61c0` refuses a fall to a mover whose word `+0x40` has a bit of 0x203800: root (by the
     /// wire or by a granted mode), fixed height and swimming, the wire's SWIMMING on a unit the
-    /// marker has not marked (falling never reaches the idle arm). Levitation is no refusal. The
-    /// clamp starts a rider, whose pose its deck composes, no fall.
+    /// marker has not marked (falling never reaches the idle arm). Levitation is no refusal. A
+    /// rider's fall starts in its mover, on its deck's frame, and its own step falls it there
+    /// ([`crate::net::extrapolate_riders`]).
     #[test]
     fn a_refused_or_riding_unit_keeps_its_seat_high_above_its_floor() {
-        use crate::creature_anim::move_flags::{FIXED_Z, LEVITATING, ROOT, SWIMMING};
+        use crate::creature_anim::move_flags::{FALLING, FIXED_Z, LEVITATING, ROOT, SWIMMING};
         let (mut app, _) = half_arrived_world();
         let high = TERRAIN_Y + 5.8;
         let rooted = mover_at(&mut app, high, ROOT);
@@ -1942,7 +1947,7 @@ mod under_floor {
             .entity_mut(rider)
             .insert(crate::transport::TransportRider {
                 transport_guid: 9,
-                local_pos: [0.0; 3],
+                local_pos: [0.0, 0.0, 4.0],
                 local_orientation: 0.0,
             });
         let levitating = mover_at(&mut app, high, LEVITATING);
@@ -1956,8 +1961,12 @@ mod under_floor {
             (swimming, "a swimming mover"),
             (rider, "a rider"),
         ] {
-            assert_eq!(y_of(&app, e), high, "{what} never starts a fall");
+            assert_eq!(y_of(&app, e), high, "{what} is not fallen here");
+            let rm = app.world().get::<crate::net::RemoteMotion>(e).unwrap();
+            assert_eq!(rm.flags & FALLING != 0, e == rider, "{what}'s fall");
         }
+        let rm = app.world().get::<crate::net::RemoteMotion>(rider).unwrap();
+        assert_eq!(rm.fall_start.and_then(|f| f.aboard), Some((9, 4.0)));
         assert!(
             (y_of(&app, levitating) - TERRAIN_Y).abs() < 1.0e-3,
             "levitation does not refuse a fall: {}",
