@@ -42,8 +42,7 @@ impl UnitMoveModes {
     }
 }
 
-// `MOVEFLAG_SAFE_FALL` has no accessor: only our mover (`MoveModes::feather_fall`) and relayed
-// players (their own pose flags) fall; a creature rides its spline and never does.
+// `MOVEFLAG_SAFE_FALL` has no accessor: a fall tests it in the mover's whole word.
 
 /// What `SetRoot` `0x7c7340` clears from the flags word at apply, as an AND mask: the direction,
 /// turn and pitch bits (`0xff`), the `0x8000` latch and the input latches (`0x1f0000`); `ROOT`
