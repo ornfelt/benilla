@@ -13,3 +13,10 @@ python frame_sections.py <scratch>/gfx_frame.actual.txt <scratch>/tb_frame.actua
 # gfx-dll-backend's feature-off frame (stock Bevy, a temporary copy of frame.rs) against trimmed-bevy's: Update and PostUpdate the same text, exit 0
 # the other sections differ by the branches' own plugins (GfxRender, PreUpdate, First, ...), as expected
 # => the hand-taken sections are what stock Bevy builds
+
+------------------------------------------------------------------
+2026-12-30 10:58 | home pc, Windows | trimmed-bevy frame.txt after merging main through cd9ca6b4 (upstream bfecc7be, a remote's own landing)
+------------------------------------------------------------------
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/tb-frame.actual.txt
+# Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text
+# => a system that only gains a message writer moves nothing in the frame; frame.txt left as it is
