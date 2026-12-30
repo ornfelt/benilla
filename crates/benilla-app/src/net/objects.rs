@@ -1094,9 +1094,8 @@ fn object_create(
     // standing one is listed by its fall start (`0x619456` → `0x617b00`). Every unit but ours
     // takes the mover state ([`RemoteMotion`]), a path riding on it ([`Spline`]). A unit created
     // airborne goes on along its arc: the apply copies the block's fall time and launch under
-    // `JUMPING` (`0x618e1b` → `0x7c6490`), the word cleared first, so it is a takeoff. Not built:
-    // the standing unit's fall start (`0x7c61c0`), which needs a landing a remote mover lacks; the
-    // clamp grounds a standing unit instead.
+    // `JUMPING` (`0x618e1b` → `0x7c6490`), the word cleared first, so it is a takeoff. The
+    // standing unit's fall is the ground clamp's to start, from [`super::motion::spline::FromBlock`].
     let motion = matches!(kind, EntityKind::Unit | EntityKind::Player)
         .then_some(mover)
         .flatten()
@@ -1929,6 +1928,14 @@ fn spline_move_mode(
         *live = word;
     } else {
         commands.entity(e).insert(word);
+    }
+
+    // The bit goes from the unit's own word too, which its block or a relay may have set: the
+    // reference has the one word.
+    if !apply {
+        if let Ok(mut rm) = remote.get_mut(e) {
+            rm.flags &= !mode.flag();
+        }
     }
 
     // `SetRoot`'s one-shot wipe (`0x7c7340`): it clears `0xffe07f00`'s complement and stops the
@@ -3578,6 +3585,18 @@ mod tests {
                 move_flags::WATER_WALKING,
                 "UNSET_HOVER takes back hover and nothing else"
             );
+        }
+
+        /// A mode the create's word carries goes with its revoke, as the reference's one word has it.
+        #[test]
+        fn a_revoke_clears_the_bit_a_create_set() {
+            use crate::creature_anim::move_flags;
+            let mut rm = remote_walking_forward();
+            rm.flags |= move_flags::HOVER;
+            let walking = rm.flags & !move_flags::HOVER;
+            let (mut w, e) = world_with_unit(Some(rm));
+            grant(&mut w, SplineMode::Hover, false);
+            assert_eq!(w.entity(e).get::<RemoteMotion>().unwrap().flags, walking);
         }
 
         /// `SET_RUN_MODE` clears the walk bit: the pair is inverted against its names (`0x617e80`
