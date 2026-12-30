@@ -37,9 +37,25 @@ pub(crate) const HARD_LANDING_DESCENT: f32 = 13.0;
 #[derive(Message, Clone, Copy)]
 pub(crate) struct HardLanding {
     pub(crate) entity: Entity,
-    /// Fall height in yd, launch height minus landing height. The reference's `0x7c60c0` measures
-    /// from the apex, which a jump off a ledge puts up to about 1.6 yd above the launch.
+    /// Fall height in yd, from the arc's highest point down to the landing.
     pub(crate) descent: f32,
+}
+
+impl HardLanding {
+    /// The landing of a fall that ends `drop` yd below its start, launched at `zspeed`
+    /// (`+0xa0`, down-positive): the height `0x7c60c0` gives `0x602d00`, which adds a launch's
+    /// climb `v²/2g`, 1.64 yd for a jump. A landing leaves `+0xa0` alone (`0x7c6290`).
+    pub(crate) fn new(entity: Entity, drop: f32, zspeed: f32) -> Self {
+        let fall = benilla_collision::gravity_fall::Cm {
+            fall_vel: zspeed,
+            field_7c: drop,
+            ..Default::default()
+        };
+        Self {
+            entity,
+            descent: benilla_collision::gravity_fall::fall_distance_quick(&fall) as f32,
+        }
+    }
 }
 
 /// The predictor's dust leg: `0x602d00` re-fires `0x624f30(type 2, damage 0)` at the landing frame.

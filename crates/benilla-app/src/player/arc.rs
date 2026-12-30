@@ -45,7 +45,8 @@ impl Player {
     /// higher, which would read a flat jump's descent as a far fall.
     ///
     /// FALLINGFAR (`0x633240`) splits on the launch speed: a jump latches [`FALL_FAR_DROP`] below
-    /// its launch, a step-off after [`FALL_FAR_TIME`] airborne; only a landing clears it.
+    /// its launch, a step-off after [`FALL_FAR_TIME`] airborne, neither under feather fall
+    /// (`0x633243`); only a landing clears it.
     pub(super) fn advance_airborne_arc(
         &mut self,
         airborne: bool,
@@ -68,7 +69,7 @@ impl Player {
             self.arc_dirs_set = false;
             self.knock_arc = false;
         }
-        if airborne {
+        if airborne && !self.modes.feather_fall {
             let far = if self.jump_zspeed != 0.0 {
                 self.pos.y <= self.fall_start_y - FALL_FAR_DROP
             } else {
@@ -296,6 +297,32 @@ mod tests {
             p.fall_far,
             "past FALL_FAR_TIME the step-off latches by time"
         );
+    }
+
+    /// `0x633240` returns at once under SAFE_FALL (`0x633243`), so neither leg latches; the first
+    /// frame after the mode ends does, and a fall already far stays far.
+    #[test]
+    fn feather_fall_latches_no_far_fall() {
+        let step_off = || {
+            let mut p = Player {
+                pos: Vec3::new(0.0, 100.0, 0.0),
+                ..Default::default()
+            };
+            p.advance_airborne_arc(true, false, 0.0, 100.0);
+            p
+        };
+        for mut p in [take_off(100.0), step_off()] {
+            p.modes.feather_fall = true;
+            p.pos.y = 90.0;
+            p.advance_airborne_arc(true, false, 2.0, 100.0);
+            assert!(!p.fall_far, "feather-falling");
+            p.modes.feather_fall = false;
+            p.advance_airborne_arc(true, false, 2.1, 100.0);
+            assert!(p.fall_far, "falling free");
+            p.modes.feather_fall = true;
+            p.advance_airborne_arc(true, false, 2.2, 100.0);
+            assert!(p.fall_far, "once far, far");
+        }
     }
 
     /// The mover's anchor holds a rooted body in mid-air, so `airborne` drops there; the reference
