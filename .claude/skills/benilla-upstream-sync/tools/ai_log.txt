@@ -1,0 +1,15 @@
+frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
+
+------------------------------------------------------------------
+2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
+------------------------------------------------------------------
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/tb_frame.actual.txt --show Last --show Update --show PostUpdate
+# Last +1 -0 (benilla_gfx::title::update_title, the known staleness since 5fbf3f86), Update +2 -0, PostUpdate +14 -0, nothing lost
+# Update: release_parked_rigs and its order after park_hidden_parts; PostUpdate: reclaim_woken_rigs, set RigReclaim, its 9 orderings, 2 sync points
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/tb_frame.actual.txt --take Update --take PostUpdate
+# frame.txt +649 -633 (the two new Update lines, the 14 PostUpdate lines, the rest renumbering); the frame test then differs in Last alone
+# => every gained line names the commit's own systems, set or orderings; Last stays stale, as the earlier hand takes left it
+python frame_sections.py <scratch>/gfx_frame.actual.txt <scratch>/tb_frame.actual2.txt --same Update --same PostUpdate
+# gfx-dll-backend's feature-off frame (stock Bevy, a temporary copy of frame.rs) against trimmed-bevy's: Update and PostUpdate the same text, exit 0
+# the other sections differ by the branches' own plugins (GfxRender, PreUpdate, First, ...), as expected
+# => the hand-taken sections are what stock Bevy builds
