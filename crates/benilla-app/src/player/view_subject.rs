@@ -645,6 +645,7 @@ pub(crate) mod followed_tests {
             vertical_velocity: 0.0,
             jump_xy_vel: [0.0; 2],
             fall_start: None,
+            arc: Default::default(),
             pending: std::collections::VecDeque::new(),
             relay: Default::default(),
             last_apply_ms: 0.0,

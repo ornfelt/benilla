@@ -1147,6 +1147,7 @@ fn object_create(
                     vertical_velocity,
                     jump_xy_vel,
                     fall_start,
+                    arc: crate::net::motion::FallArc::of(flags, m.jump, m.fall_time),
                     pending: std::collections::VecDeque::new(),
                     relay,
                     last_apply_ms: now_ms,
@@ -1378,6 +1379,7 @@ struct Lateness<'a, 'w, 's> {
 /// (`0x5f1f10`), so a listener later in the frame reads the unit where this packet put it. Aboard,
 /// the composed pose, as [`crate::transport::compose_riders`] carries it; the display facing and
 /// the frame's dead-reckoning stay frame time ([`crate::net::extrapolate_remote_units`]).
+#[allow(clippy::too_many_arguments)] // the pose, its lateness and what each writes to
 fn seat_arrival(
     e: Entity,
     mv: &crate::net::motion::RelayMove,
@@ -1386,6 +1388,7 @@ fn seat_arrival(
     index: &GuidIndex,
     transforms: &mut Query<&mut Transform>,
     stores: &Query<&mut ObjectStore>,
+    landings: &mut MessageWriter<crate::creature_anim::HardLanding>,
 ) {
     let deck = aboard(mv.transport.as_ref(), index, transforms, stores);
     let Ok(mut t) = transforms.get_mut(e) else {
@@ -1410,6 +1413,7 @@ fn seat_arrival(
                 late.owner,
                 riding,
                 late.world,
+                landings,
             );
             let at = benilla_assets::coords::wow_to_bevy(rm.wow_pos);
             if t.translation != at {
@@ -1529,7 +1533,9 @@ fn unit_move(
                     late_ms: 0.0,
                     ..late(now_ms)
                 };
-                seat_arrival(e, &mv, &mut rm, on_time, index, transforms, stores);
+                seat_arrival(
+                    e, &mv, &mut rm, on_time, index, transforms, stores, landings,
+                );
                 return;
             }
             let fire_ms = rm.relay.schedule(mv.wire_ms, now_ms, flags, queue_empty);
@@ -1548,7 +1554,16 @@ fn unit_move(
             );
             if at_arrival {
                 apply_move(e, &mv, &mut rm, now_ms, commands, landings);
-                seat_arrival(e, &mv, &mut rm, late(fire_ms), index, transforms, stores);
+                seat_arrival(
+                    e,
+                    &mv,
+                    &mut rm,
+                    late(fire_ms),
+                    index,
+                    transforms,
+                    stores,
+                    landings,
+                );
             } else {
                 // Fire-times are monotone per unit, so the queue stays ordered.
                 rm.pending.push_back(PendingMove { fire_ms, mv });
@@ -1577,6 +1592,7 @@ fn unit_move(
                 vertical_velocity: 0.0,
                 jump_xy_vel: [0.0; 2],
                 fall_start: None,
+                arc: Default::default(),
                 pending: std::collections::VecDeque::new(),
                 relay: Default::default(),
                 last_apply_ms: now_ms,
@@ -1601,7 +1617,16 @@ fn unit_move(
                     mv.position,
                     wire_yaw(mv.orientation),
                 );
-                seat_arrival(e, &mv, &mut rm, late(fire_ms), index, transforms, stores);
+                seat_arrival(
+                    e,
+                    &mv,
+                    &mut rm,
+                    late(fire_ms),
+                    index,
+                    transforms,
+                    stores,
+                    landings,
+                );
             } else {
                 trace_relay(guid, &mv, &rm.relay, now_ms, 0, RelayOutcome::Queued);
                 rm.pending.push_back(PendingMove { fire_ms, mv });
@@ -3450,6 +3475,7 @@ mod tests {
                 vertical_velocity: 0.0,
                 jump_xy_vel: [0.0; 2],
                 fall_start: None,
+                arc: Default::default(),
                 relay: Default::default(),
                 last_apply_ms: 0.0,
                 last_apply_pos: [0.0; 3],

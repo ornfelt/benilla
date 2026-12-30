@@ -131,6 +131,7 @@ fn motion(flags: u32, orientation: f32) -> RemoteMotion {
         vertical_velocity: 0.0,
         jump_xy_vel: [0.0, 0.0],
         fall_start: None,
+        arc: Default::default(),
         relay: Default::default(),
         last_apply_ms: 0.0,
         last_apply_pos: [0.0, 0.0, 0.0],
@@ -1095,6 +1096,7 @@ fn a_flag_still_remote_is_left_where_the_wire_put_it() {
         bevy::scene::ScenePlugin,
         avian3d::prelude::PhysicsPlugins::new(bevy::app::PostUpdate),
     ));
+    app.add_message::<crate::creature_anim::HardLanding>();
     app.init_asset::<Mesh>()
         .init_resource::<benilla_world::collision::ColliderEpoch>();
     // An empty liquid world: no water anywhere.
