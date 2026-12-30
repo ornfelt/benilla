@@ -141,6 +141,9 @@ pub struct Resolution {
     pub started_fall: bool,
     /// A fall ended on the ground or by the stall rules (`0x7c6290`, 0x2000 cleared).
     pub landed: bool,
+    /// A rise met a ceiling (`0x635790`) and the fall restarted there from rest (`0x633220`): the
+    /// feet at the strike, the last one's.
+    pub head_strike: Option<[f32; 3]>,
     /// The record, in the last substep's list, of the facet the walk ended on or the fall landed
     /// on (`0x6173b0`'s owner, the ground or transport).
     pub ground_record: Option<usize>,
@@ -325,6 +328,9 @@ pub fn resolve(
         }
         cache.cache_box = query_box;
         out.substeps += 1;
+        // A walk that finds no floor and a fall that lands on one at once would trade the move
+        // forever: the walk's box holds every floor within a millisecond's fall of the feet.
+        debug_assert!(out.substeps < 10_000, "the move makes no progress");
         // A record index names a facet of this substep's list only: a new list drops the old
         // answer, and this substep's resolver gives its own.
         out.ground_record = None;
@@ -427,6 +433,9 @@ pub fn resolve(
                 &mut seam,
                 fall_sweep,
             );
+            if seam.head_strike_time.is_some() {
+                out.head_strike = Some(body.st.pos);
+            }
             if seam.stop_falling {
                 // The rest of `StopFalling` (`0x7c6290`): `0x7c5cd0(0)` re-anchors, now off the
                 // fall, so the heading comes from the held bits, then `0x7c5c20(0)` stores the

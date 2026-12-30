@@ -3,7 +3,8 @@
 //! terrain chunk under the box is not loaded (`0x6aa8b0`), the substep loop reports the time
 //! skipped and resolves nothing (`0x634154 je 0x6342a3`). Where the WDT authors no tile, the
 //! world's edge, that holds the body like a wall, and a body already falling hangs with FALLING
-//! kept. Only the terrain leg is built ([`benilla_world::terrain_stream::TerrainResidency`]).
+//! kept. This asks the terrain leg ahead of the resolvers; their own query asks all three, map objects
+//! and doodads too ([`benilla_world::collision::WorldCollision::gather_ready`]).
 
 use bevy::prelude::*;
 
@@ -99,7 +100,7 @@ pub(crate) fn swept_xy(
     (lo, hi)
 }
 
-/// Whether the step may resolve: the world query over its swept box would complete.
+/// Whether the step may resolve: the terrain under its swept box is loaded.
 pub(super) fn may_resolve(
     world: &benilla_world::collision::WorldCollision<'_, '_>,
     feet: Vec3,

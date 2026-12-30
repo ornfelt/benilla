@@ -91,7 +91,8 @@ pub(super) struct ArcEdges {
 /// (0xb7, 0xba), the turns (0xbc to 0xbe) and the facing (0xda), class 0 of its table
 /// `0x60e408`, and the pitch sends (0xbf to 0xc1, 0xdb), class 1, at once while swimming
 /// (`0x60e0e1`). The heartbeat (0xee) and the landing (0xc9) never pass it: their sends call
-/// `0x600a30` directly (`0x616755`, `0x615e47`, `0x617162`, `0x5e221e`; `0x602e13`).
+/// `0x600a30` directly (`0x616755`, `0x615e47`, `0x617162`, `0x5e221e`; `0x602e13`), and so does the fall reset's (0x2ca,
+/// `0x602cf0`).
 fn ends_precast(kind: MoveKind) -> bool {
     !matches!(
         kind,
@@ -107,6 +108,7 @@ fn ends_precast(kind: MoveKind) -> bool {
             | MoveKind::SetPitch
             | MoveKind::Heartbeat
             | MoveKind::FallLand
+            | MoveKind::FallReset
     )
 }
 
@@ -193,7 +195,7 @@ pub(super) fn stream_self_movement(
     let prev = player.move_flags;
     let added = wire_flags & !prev;
     let removed = prev & !wire_flags;
-    let wire = Wire {
+    let mut wire = Wire {
         flags: wire_flags,
         pos: wow_pos,
         facing,
@@ -206,6 +208,9 @@ pub(super) fn stream_self_movement(
         sent: false,
         precast_ended,
     };
+    // An ack is a built message too.
+    player.fall_sent |=
+        wire_flags & move_flags::FALLING != 0 && (precast_ended || !speed_acks.is_empty());
     macro_rules! send_move {
         ($kind:expr) => {
             send_move(sender, player, &wire, $kind, &mut out)
@@ -219,7 +224,31 @@ pub(super) fn stream_self_movement(
     // knockbacks included (`MovementAnticheat.cpp:650`).
     if jumped && !wire_launch {
         send_move!(MoveKind::Jump);
-    } else if landed {
+    }
+    // A ceiling met on the way up restarts the fall from rest where it struck (`0x633220`), and
+    // `CMSG_MOVE_FALL_RESET` reports it once the fall has been told (`0x602cd0`), with the clock and
+    // the launch speed at zero: vmangos kicks for either otherwise (`MovementAnticheat.cpp:958`).
+    // What goes out after it carries the restarted arc.
+    if let Some(at) = player.head_strike.take() {
+        let since = player.strike_head(now);
+        if wire.flags & move_flags::FALLING != 0 {
+            wire.flags |= move_flags::FALLING_FAR;
+            wire.jump = jump_tail(player, wire.flags, facing);
+        }
+        if player.fall_sent {
+            let flags = wire.flags | move_flags::FALLING | move_flags::FALLING_FAR;
+            let reset = Wire {
+                flags,
+                pos: at,
+                fall_time: 0,
+                jump: jump_tail(player, flags, facing),
+                ..wire
+            };
+            send_move(sender, player, &reset, MoveKind::FallReset, &mut out);
+        }
+        wire.fall_time = since;
+    }
+    if landed {
         send_move!(MoveKind::FallLand);
     }
     // `START_SWIM` (0xca) and `STOP_SWIM` (0xcb) go out the frame `SWIMMING` flips, enqueued by
@@ -295,7 +324,7 @@ pub(super) fn stream_self_movement(
     // The facing compare is against the previous frame's facing, sent or not, so a keyboard turn
     // leaves no catch-up `SET_FACING` behind.
     player.last_facing = facing;
-    player.move_flags = wire_flags;
+    player.move_flags = wire.flags;
     player.wire_pitch = swim_pitch;
     out.precast_ended
 }
@@ -399,6 +428,7 @@ pub(super) fn stream_commands(
 }
 
 /// One move message's payload, the mover as the send reads it.
+#[derive(Clone, Copy)]
 struct Wire {
     flags: u32,
     pos: [f32; 3],
@@ -426,6 +456,8 @@ fn send_move(
     out: &mut Sends,
 ) {
     out.precast_ended |= ends_precast(kind);
+    player.fall_sent =
+        kind != MoveKind::FallLand && (player.fall_sent || wire.flags & move_flags::FALLING != 0);
     if *crate::net::CAST_TRACE {
         bevy::log::info!(
             "cast-trace: SEND move {:?} flags={:#x} pos=[{:.3},{:.3},{:.3}] o={:.3}",

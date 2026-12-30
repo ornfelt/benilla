@@ -492,6 +492,12 @@ pub(crate) struct Player {
     pub(super) pitch_latch: bool,
     /// The pitch send the emitter queued this frame (tags 0xb, 0xc, 0xd), for the move stream.
     pub(super) pitch_send: Option<crate::net::MoveKind>,
+    /// Where this frame's rise met a ceiling (the feet, WoW axes), which restarted the reference
+    /// body's fall from rest, for the move stream ([`Self::strike_head`]).
+    pub(super) head_strike: Option<[f32; 3]>,
+    /// `[unit+0xc58]` bit 7: a move message was built while falling (`0x60094b`) and no landing has
+    /// gone out since (`0x602e0a`).
+    pub(super) fall_sent: bool,
     /// This frame's flag-derived swim speed (yd/s), 0 without swim input: the stroke's playback
     /// numerator, as `0x5fe2f0` divides `GetCurrentSpeed` by the clip's speed. Stale on land.
     pub(super) swim_stroke_speed: f32,
