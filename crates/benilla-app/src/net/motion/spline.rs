@@ -669,18 +669,31 @@ pub(crate) struct IdleFall {
 }
 
 impl IdleFall {
-    /// `StartFalling(0)` (`0x7c61f0`) for a mover standing at `feet` (Bevy), at rest.
-    fn from_rest(feet: Vec3, now_ms: u64) -> Self {
+    /// `StartFalling` (`0x7c61f0`) for a mover standing at `feet` (Bevy), launched `up` yd/s, 0 from
+    /// rest.
+    fn start(feet: Vec3, up: f32, now_ms: u64) -> Self {
         let mut body = benilla_collision::assemble::Body::default();
         body.st.pos = bevy_to_wow(feet);
         body.st.flags = crate::creature_anim::move_flags::FALLING;
         body.st.f7c = body.st.pos[2];
+        body.st.fa0 = -up;
         body.floor = body.st.pos[2];
         body.support_pt = [0.0, 0.0, 1.0];
         Self {
             body,
             last_ms: now_ms,
         }
+    }
+
+    /// The word's fall bits, the latch `0x633240`'s among them, and the arc's speed (yd/s, up;
+    /// `0x7c5d70`).
+    fn state(&self) -> (u32, f32) {
+        use crate::creature_anim::move_flags::{FALLING, FALLING_FAR};
+        let st = &self.body.st;
+        (
+            st.flags & (FALLING | FALLING_FAR),
+            -crate::player::mover::reference_fall_speed(st),
+        )
     }
 
     /// Whether it is still in the air.
@@ -723,6 +736,14 @@ fn step_idle_fall(
     let mask = crate::player::mover::class_word(owner.driven, water.is_some(), owner.ghost);
     crate::player::mover::resolve_body(body, world, drift, ms, mask, water);
     fall
+}
+
+/// Records the modes a unit the clamp skips stands under, so a hover that turned meanwhile starts no
+/// fall when the clamp takes the unit back.
+fn note_modes(clamped: &mut Option<Mut<GroundClamped>>, granted: crate::net::UnitMoveModes) {
+    if let Some(c) = clamped.as_mut().filter(|c| c.modes != granted) {
+        c.modes = granted;
+    }
 }
 
 /// One walker step's answer: the Y it ends at, `None` when the sweep found no floor, and whether
@@ -915,7 +936,8 @@ fn eval_clamp_job(
 /// ([`IdleFall`]): `0x619320` runs `0x617b00` for a mover with no bit of 0x20ff (`0x61943c`), or,
 /// for a nonzero `a3`, queues it as tag 6 (`0x617ac0`), whose replay runs `0x7c61c0`. So does
 /// the end of a swim (`0x7c6e80` → `0x7c61c0`) and of a flying path (`0x7c6c00` jumps to `0x7c61c0`
-/// for spline flag 0x200, vmangos's Flying). A relayed pose stands as sent: the relay's status
+/// for spline flag 0x200, vmangos's Flying), and the spline hover messages (`0x61a620`): hover's end
+/// falls from rest, its start is a launch (`0x7c6230(0)`). A relayed pose stands as sent: the relay's status
 /// apply starts no fall (`0x618c30`). A ground path's end starts none, and keeps the walked Z
 /// unless the end point stands 3 yd or more from it (`0x61a863` → `0x7c6c00`, then `0x61a874` →
 /// `0x616d60`, `fcomp 9.0` at `0x616d90`). Skipped: a flying path's frames
@@ -1027,6 +1049,7 @@ pub(in crate::net) fn ground_clamp_creatures(
         if from_block {
             commands.entity(entity).remove::<FromBlock>();
         }
+        let granted = modes.copied().unwrap_or_default();
         let self_moving = motion.as_deref().is_some_and(moves_itself);
         if !ground_derived(
             net.kind,
@@ -1036,6 +1059,7 @@ pub(in crate::net) fn ground_clamp_creatures(
             self_moving,
         ) {
             skipped += 1;
+            note_modes(&mut clamped, granted);
             continue; // somebody else owns this body's Z
         }
         if spline.is_some_and(|s| !s.grounded) {
@@ -1063,6 +1087,7 @@ pub(in crate::net) fn ground_clamp_creatures(
         }
         if spline.is_some_and(|s| s.deck.is_some()) {
             skipped += 1;
+            note_modes(&mut clamped, granted);
             continue; // a deck path: no terrain under a deck, and the wire Z is deck-local
         }
         if swimming {
@@ -1075,11 +1100,10 @@ pub(in crate::net) fn ground_clamp_creatures(
                 c.swam = true;
             }
             skipped += 1;
+            note_modes(&mut clamped, granted);
             continue; // in-liquid: the wire Z is the creature's swim depth
         }
         let xz = [t.translation.x, t.translation.z];
-        // The granted modes change the ray's answer, so they join the cache gate below.
-        let granted = modes.copied().unwrap_or_default();
         // A Y other than the one our last clamp left was written by the unit's position owner and
         // is the new seat; with no memo, the spawn pose is the seat.
         let seat_y = match clamped.as_deref() {
@@ -1114,11 +1138,19 @@ pub(in crate::net) fn ground_clamp_creatures(
         };
         let hover = granted.hovering();
         if spline.is_none() {
-            // What starts a fall here: a block's status (`0x619320`), a swim's end (`0x7c6e80`)
-            // or a flying path's (`0x7c6c00`), each refused as `0x7c61c0` refuses it.
+            // What starts a fall here: a block's status (`0x619320`), a swim's end (`0x7c6e80`),
+            // a flying path's (`0x7c6c00`) or hover's (`0x61a637`), each refused as `0x7c61c0`
+            // refuses it; hover's start launches one (`0x61a630`).
             let swim_ended = clamped.as_deref().is_some_and(|c| c.swam);
             let flight_ended = clamped.as_deref().is_some_and(|c| c.flew);
-            let starts = from_block || swim_ended || flight_ended;
+            let from_rest = from_block || swim_ended || flight_ended;
+            // A fall already running refuses both (`0x7c61d6`, `0x7c625c`); on a path the walker
+            // answers for the mode.
+            let hover_turned = clamped.as_deref().is_some_and(|c| {
+                c.path.is_none() && c.fall.is_none() && c.modes.hovering() != hover
+            });
+            let launch = hover && hover_turned && !from_rest;
+            let starts = from_rest || hover_turned;
             // A ground path's end: the last step walks to the end point, and its Z stands unless
             // the end point is 3 yd or more from it, which snaps the mover there (`0x616d60`).
             let ended = clamped
@@ -1191,6 +1223,7 @@ pub(in crate::net) fn ground_clamp_creatures(
                 if let Some(c) = clamped.as_deref_mut() {
                     c.xz = [at.x, at.z];
                     c.y_written = at.y;
+                    c.modes = granted;
                     c.fall = fall.airborne().then_some(fall);
                 }
                 continue;
@@ -1200,7 +1233,17 @@ pub(in crate::net) fn ground_clamp_creatures(
                 continue; // not integrated: it stands
             }
             // Any other pose, the relay's among them, stands as sent.
-            let starts = starts && !rider && move_word & FALL_REFUSED == 0;
+            let refused = if launch {
+                crate::creature_anim::move_flags::FALLING | crate::creature_anim::move_flags::ROOT
+            } else {
+                FALL_REFUSED
+            };
+            let starts = starts && !rider && move_word & refused == 0;
+            let up = if launch {
+                crate::player::JUMP_SPEED
+            } else {
+                0.0
+            };
             let state = GroundClamped {
                 xz,
                 seat_y: t.translation.y,
@@ -1209,7 +1252,7 @@ pub(in crate::net) fn ground_clamp_creatures(
                 epoch: epoch.get(),
                 modes: granted,
                 path: None,
-                fall: starts.then(|| IdleFall::from_rest(t.translation, now_ms)),
+                fall: starts.then(|| IdleFall::start(t.translation, up, now_ms)),
                 swam: false,
                 flew: false,
             };
@@ -1510,7 +1553,13 @@ impl GroundClamped {
         self.path.is_some()
     }
 
-    /// An idle fall's clock (ms) while it is in the air, the arc the animation driver reads.
+    /// An idle fall's word bits and speed (yd/s, up) while it is in the air, which the animation
+    /// driver reads.
+    pub(crate) fn fall_state(&self) -> Option<(u32, f32)> {
+        self.fall.map(|f| f.state())
+    }
+
+    /// An idle fall's clock (ms) while it is in the air.
     pub(crate) fn fall_ms(&self) -> Option<u32> {
         self.fall.map(|f| f.body.st.f78 as u32)
     }
@@ -2006,6 +2055,81 @@ mod under_floor {
         clamp(&mut app);
         frames(&mut app, 20, 16);
         assert_eq!(y_of(&app, npc), TERRAIN_Y + 0.6, "within a yard: it stays");
+    }
+
+    /// The spline hover messages move an idle unit (`0x61a620`): hover on launches it at the jump's
+    /// speed (`0x7c6230(0)`) and it comes down onto its yard of air, falling far only below its
+    /// launch (`0x633259`); hover off drops it from rest to the floor. Neither restarts a running
+    /// fall, and a root refuses both.
+    #[test]
+    fn a_hover_turned_on_launches_an_idle_unit_and_off_drops_it() {
+        use crate::creature_anim::move_flags::{FALLING, HOVER, ROOT};
+        let grant = |app: &mut App, e: Entity, modes: u32| {
+            app.world_mut()
+                .entity_mut(e)
+                .insert(crate::net::UnitMoveModes(modes));
+        };
+        let state =
+            |app: &App, e: Entity| app.world().get::<GroundClamped>(e).unwrap().fall_state();
+        let (mut app, npc) = half_arrived_world();
+        set_y(&mut app, npc, TERRAIN_Y);
+        frames(&mut app, 10, 16);
+        assert!((y_of(&app, npc) - TERRAIN_Y).abs() < 1.0e-3 && state(&app, npc).is_none());
+
+        grant(&mut app, npc, HOVER);
+        frames(&mut app, 1, 16);
+        assert_eq!(state(&app, npc), Some((FALLING, crate::player::JUMP_SPEED)));
+        let mut top = f32::MIN;
+        for _ in 0..80 {
+            frames(&mut app, 1, 16);
+            top = top.max(y_of(&app, npc));
+            assert_eq!(state(&app, npc).map_or(FALLING, |s| s.0), FALLING);
+        }
+        let apex = crate::player::JUMP_SPEED.powi(2) / (2.0 * crate::player::GRAVITY);
+        assert!(
+            (top - (TERRAIN_Y + apex)).abs() < 0.01,
+            "it rises {apex}: {top}"
+        );
+        let y = y_of(&app, npc);
+        assert!(
+            state(&app, npc).is_none() && (y - (TERRAIN_Y + 1.0)).abs() < 1.0e-3,
+            "{y}"
+        );
+
+        // Rooted, it stays up, then and after the root goes.
+        grant(&mut app, npc, ROOT | HOVER);
+        frames(&mut app, 2, 16);
+        grant(&mut app, npc, ROOT);
+        frames(&mut app, 20, 16);
+        assert_eq!(y_of(&app, npc), y, "a root refuses the fall");
+
+        // Off in mid-launch: the arc flies on, now down to the floor.
+        grant(&mut app, npc, HOVER);
+        frames(&mut app, 5, 16);
+        let rising = state(&app, npc).expect("launched").1;
+        grant(&mut app, npc, 0);
+        frames(&mut app, 1, 16);
+        let on = state(&app, npc).expect("still in the air").1;
+        assert!(0.0 < on && on < rising, "{rising} then {on}");
+        frames(&mut app, 100, 16);
+        assert!((y_of(&app, npc) - TERRAIN_Y).abs() < 1.0e-3, "on the floor");
+
+        // Off high up, it falls from rest, and on again launches nothing in the air.
+        grant(&mut app, npc, HOVER);
+        frames(&mut app, 80, 16);
+        set_y(&mut app, npc, TERRAIN_Y + 6.0);
+        frames(&mut app, 1, 16);
+        grant(&mut app, npc, 0);
+        frames(&mut app, 5, 16);
+        let falling = state(&app, npc).expect("falling").1;
+        assert!(falling < 0.0, "from rest at once: {falling}");
+        grant(&mut app, npc, HOVER);
+        frames(&mut app, 1, 16);
+        let on = state(&app, npc).expect("still falling").1;
+        assert!(on < falling, "no relaunch in the air: {on}");
+        grant(&mut app, npc, 0);
+        frames(&mut app, 100, 16);
+        assert!((y_of(&app, npc) - TERRAIN_Y).abs() < 1.0e-3, "on the floor");
     }
 
     /// A fall into water stops where the marker starts the unit swimming, on the first frame's

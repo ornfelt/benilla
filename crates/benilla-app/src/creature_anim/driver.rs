@@ -531,7 +531,7 @@ pub(super) fn drive_animations(
                 clamped,
             ),
         };
-        let idle_fall = clamped.and_then(|c| c.fall_ms());
+        let idle_fall = clamped.and_then(|c| c.fall_state());
         // The `0x5fe2f0` rate divisor's `|modelScale|`: a mount child's display column composes
         // under the rider's scale.
         let model_scale = transform.scale.x * host_scale;

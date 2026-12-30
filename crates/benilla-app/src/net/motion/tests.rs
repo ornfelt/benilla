@@ -176,7 +176,7 @@ fn a_relayed_swimmer_renders_pitched_and_the_gates_render_level() {
             move |mut commands: bevy::prelude::Commands,
                   mut landings: bevy::prelude::MessageWriter<crate::creature_anim::HardLanding>| {
                 let mut rm = motion(0, 0.0);
-                super::remote::apply_move(e, &mv, &mut rm, 0.0, &mut commands, &mut landings);
+                super::remote::apply_move(e, &mv, &mut rm, speeds(), 0.0, &mut commands, &mut landings);
                 rm
             },
         )
@@ -1204,7 +1204,7 @@ fn apply_observed(before: RemoteMotion, mv: &super::relay::RelayMove) -> RemoteM
             move |mut commands: bevy::prelude::Commands,
                   mut landings: bevy::prelude::MessageWriter<crate::creature_anim::HardLanding>| {
                 let mut rm = before.clone();
-                super::remote::apply_move(e, &mv, &mut rm, 0.0, &mut commands, &mut landings);
+                super::remote::apply_move(e, &mv, &mut rm, speeds(), 0.0, &mut commands, &mut landings);
                 rm
             },
         )
@@ -1254,6 +1254,63 @@ fn an_observed_levitate_lands_all_three_granted_bits() {
     // The unapply is the same word without the bits.
     let landed = apply_observed(floating, &observed(0, [0.0; 3], RelayVerb::Pose));
     assert_eq!(landed.flags, 0, "the revoke is the absence of the bits");
+}
+
+/// The hover relay starts a fall by the merged bit (`0x61a6b0` → `0x61a620`), a jump with it and
+/// one from rest without, along the run it holds; the water-walk relay starts one only for a mover
+/// left without it (`0x61a45c`). A word already falling, a swimmer's or a rooted one's, as the
+/// tests `0x7c61d6` and `0x7c625c` have them, starts none, nor does a plain pose.
+#[test]
+fn an_observed_hover_or_water_walk_ending_starts_a_fall() {
+    use crate::player::{JUMP_SPEED, SWIM_JUMP_SPEED};
+    use move_flags::{FALLING, FORWARD, HOVER, ROOT, SWIMMING, WATER_WALKING};
+    let at = [0.0, 0.0, 9.0];
+    let apply = |flags, verb| {
+        let rm = apply_observed(
+            motion(HOVER | WATER_WALKING, 0.0),
+            &observed(flags, at, verb),
+        );
+        (
+            rm.flags,
+            rm.vertical_velocity,
+            rm.fall_start.map(|f| f.world_z),
+            rm,
+        )
+    };
+    let (flags, up, start, rm) = apply(FORWARD, RelayVerb::Hover);
+    assert_eq!((flags, up, start), (FORWARD | FALLING, 0.0, Some(9.0)));
+    assert_eq!(rm.jump_xy_vel, [7.0, 0.0], "at the run's speed");
+    let (flags, up, start, rm) = apply(HOVER, RelayVerb::Hover);
+    assert_eq!((flags, up, start), (HOVER | FALLING, JUMP_SPEED, Some(9.0)));
+    assert_eq!(rm.arc.zspeed, -JUMP_SPEED);
+    let (flags, up, ..) = apply(HOVER | SWIMMING, RelayVerb::Hover);
+    assert_eq!(
+        (flags, up),
+        (HOVER | FALLING, SWIM_JUMP_SPEED),
+        "out of the water"
+    );
+    let (flags, up, start, _) = apply(0, RelayVerb::WaterWalk);
+    assert_eq!((flags, up, start), (FALLING, 0.0, Some(9.0)));
+
+    for (flags, verb) in [
+        (WATER_WALKING, RelayVerb::WaterWalk),
+        (SWIMMING, RelayVerb::WaterWalk),
+        (SWIMMING, RelayVerb::Hover),
+        (ROOT, RelayVerb::Hover),
+        (ROOT | HOVER, RelayVerb::Hover),
+        (0, RelayVerb::Pose),
+    ] {
+        let (after, _, start, _) = apply(flags, verb);
+        assert_eq!((after, start), (flags, None), "{flags:#x} {verb:?}");
+    }
+    let mut falling = observed(FALLING | HOVER, at, RelayVerb::Hover);
+    falling.jump = Some(JumpInfo {
+        zspeed: -JUMP_SPEED,
+        ..Default::default()
+    });
+    falling.fall_time = 100;
+    let rm = apply_observed(motion(0, 0.0), &falling);
+    assert_eq!(rm.arc.ms, 100, "its own arc goes on");
 }
 
 /// Tag `0x26`, skipped by `0x619030` and `0x619090`, is the teleport's: `push 0x26` occurs only at

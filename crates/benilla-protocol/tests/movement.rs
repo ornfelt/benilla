@@ -692,21 +692,25 @@ fn observer_move_mode_family_parses_golden() {
         (
             messages::opcode::MSG_MOVE_WATER_WALK,
             WATER_WALK,
-            RelayVerb::Pose,
+            RelayVerb::WaterWalk,
         ),
-        // The same opcode, the other direction: the bit is absent and the verb is still `Pose`.
-        (messages::opcode::MSG_MOVE_WATER_WALK, 0, RelayVerb::Pose),
+        // The same opcode, the other direction: the bit is absent and the verb is the same.
+        (
+            messages::opcode::MSG_MOVE_WATER_WALK,
+            0,
+            RelayVerb::WaterWalk,
+        ),
         (
             messages::opcode::MSG_MOVE_FEATHER_FALL,
             FEATHER_FALL,
             RelayVerb::Pose,
         ),
-        (messages::opcode::MSG_MOVE_HOVER, HOVER, RelayVerb::Pose),
+        (messages::opcode::MSG_MOVE_HOVER, HOVER, RelayVerb::Hover),
         // Levitate grants all three at once: one word, three bits.
         (
             messages::opcode::MSG_MOVE_HOVER,
             HOVER | FEATHER_FALL | WATER_WALK,
-            RelayVerb::Pose,
+            RelayVerb::Hover,
         ),
         (messages::opcode::MSG_MOVE_TELEPORT, 0, RelayVerb::Teleport),
     ];
@@ -745,10 +749,7 @@ fn observer_move_mode_family_parses_golden() {
                 ..
             }] => {
                 assert_eq!(*f, flags);
-                assert_eq!(
-                    *verb, expected_verb,
-                    "the opcode's verb, and only for the three that have one ({op:#06x})"
-                );
+                assert_eq!(*verb, expected_verb, "the opcode's verb ({op:#06x})");
             }
             other => panic!("expected one UnitMove event for {op:#06x}, got {other:?}"),
         }

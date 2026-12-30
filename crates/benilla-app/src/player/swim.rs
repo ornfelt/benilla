@@ -28,7 +28,7 @@ pub(super) const SWIM_BACK_SPEED: f32 = 2.5;
 
 /// Swim-jump take-off speed (yd/s): `0x7c6230`'s swim seed `0xc1118c48` (-9.096748, down-positive),
 /// about 14% over the land jump's 7.955547.
-const SWIM_JUMP_SPEED: f32 = 9.096_748;
+pub(crate) const SWIM_JUMP_SPEED: f32 = 9.096_748;
 
 /// The share of the unit's collision height the water must cover to swim (`0x8012cc`, compared
 /// at `0x6030c0`).

@@ -175,6 +175,8 @@ pub(in crate::net) fn trace_relay(
         benilla_protocol::RelayVerb::Pose => "tr",
         benilla_protocol::RelayVerb::StopSwim => "ss",
         benilla_protocol::RelayVerb::Speed => "sp",
+        benilla_protocol::RelayVerb::Hover => "hv",
+        benilla_protocol::RelayVerb::WaterWalk => "ww",
     };
     benilla_assets::trace::line(
         "rly",
@@ -330,6 +332,7 @@ pub(in crate::net) fn apply_move(
     e: Entity,
     ev: &RelayMove,
     rm: &mut RemoteMotion,
+    speeds: MoveSpeeds,
     now_ms: f64,
     commands: &mut Commands,
     landings: &mut MessageWriter<crate::creature_anim::HardLanding>,
@@ -393,6 +396,18 @@ pub(in crate::net) fn apply_move(
     rm.last_apply_pos = ev.position;
     // The move re-seeds the mover's reference body ([`reckon`] rebuilds it from the move).
     rm.body = None;
+    // A rider's deck-local pose is not stepped, so a fall started here would never land.
+    if ev.transport.is_none() {
+        match ev.verb {
+            benilla_protocol::RelayVerb::Hover => {
+                rm.start_fall(rm.flags & move_flags::HOVER != 0, speeds, rm.flags);
+            }
+            benilla_protocol::RelayVerb::WaterWalk if rm.flags & move_flags::WATER_WALKING == 0 => {
+                rm.start_fall(false, speeds, rm.flags);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The movement clock a relayed move is due by at its arrival: the time the movement tick last
@@ -415,13 +430,25 @@ pub(in crate::net) fn drain_pending_moves(
     mut commands: Commands,
     mut landings: MessageWriter<crate::creature_anim::HardLanding>,
     mut tick: ResMut<MoveTick>,
-    mut q: Query<(Entity, &mut RemoteMotion), (Without<Spline>, Without<ActiveMover>)>,
+    mut q: Query<
+        (Entity, &mut RemoteMotion, Option<&UnitSpeeds>),
+        (Without<Spline>, Without<ActiveMover>),
+    >,
 ) {
     let now_ms = time.elapsed_secs_f64() * 1000.0;
-    for (e, mut rm) in &mut q {
+    for (e, mut rm, speeds) in &mut q {
+        let speeds = speeds.map_or_else(MoveSpeeds::default, |s| s.0);
         while rm.pending.front().is_some_and(|ev| ev.fire_ms <= now_ms) {
             let ev = rm.pending.pop_front().expect("front checked");
-            apply_move(e, &ev.mv, &mut rm, now_ms, &mut commands, &mut landings);
+            apply_move(
+                e,
+                &ev.mv,
+                &mut rm,
+                speeds,
+                now_ms,
+                &mut commands,
+                &mut landings,
+            );
             rm.fired_at_ms = Some(ev.fire_ms);
         }
     }
@@ -962,19 +989,37 @@ impl RemoteMotion {
         });
         // The body was kept on the deck's frame, if at all: the next step rebuilds it here.
         self.body = None;
-        if word & super::spline::FALL_REFUSED != 0 {
+        self.start_fall(false, speeds, word)
+    }
+
+    /// Starts a fall where the mover stands: from rest (`0x7c61c0`), refused to a word with a bit
+    /// of 0x203800, or for `launch` the jump `0x7c6230(0)`, refused to a falling or rooted one
+    /// (`0x7c625c`). `word` is the whole flags word. Returns whether it started.
+    fn start_fall(&mut self, launch: bool, speeds: MoveSpeeds, word: u32) -> bool {
+        let refused = if launch {
+            move_flags::FALLING | move_flags::ROOT
+        } else {
+            super::spline::FALL_REFUSED
+        };
+        if word & refused != 0 {
             return false;
         }
-        // `0x7c61f0(0)`: FALLING set, 0x200000 and 0x4000000 cleared, the clock and launch zeroed,
-        // the anchor at the current height; the speed `+0x84` kept along the held bits.
+        let up = match launch {
+            false => 0.0,
+            true if word & move_flags::SWIMMING != 0 => crate::player::SWIM_JUMP_SPEED,
+            true => crate::player::JUMP_SPEED,
+        };
+        // `0x7c61f0`: FALLING set, 0x200000 and 0x4000000 cleared, the clock zeroed, the launch
+        // stored, the anchor at the current height; the speed `+0x84` kept along the held bits.
         self.jump_xy_vel = self.walk_velocity(speeds, self.orientation);
         self.flags = (self.flags & 0xfbdf_ffff) | move_flags::FALLING;
-        self.vertical_velocity = 0.0;
-        self.arc = FallArc::default();
+        self.vertical_velocity = up;
+        self.arc = FallArc { zspeed: -up, ms: 0 };
         self.fall_start = Some(FallHeight {
-            world_z: at[2],
+            world_z: self.wow_pos[2],
             aboard: None,
         });
+        self.body = None;
         true
     }
 
@@ -1632,7 +1677,15 @@ mod on_its_body {
                       mut commands: Commands,
                       mut landings: MessageWriter<HardLanding>| {
                     let mut rm = q.get_mut(e).unwrap();
-                    super::apply_move(e, &landed, &mut rm, 0.0, &mut commands, &mut landings);
+                    super::apply_move(
+                        e,
+                        &landed,
+                        &mut rm,
+                        speeds(),
+                        0.0,
+                        &mut commands,
+                        &mut landings,
+                    );
                 },
             )
             .unwrap();

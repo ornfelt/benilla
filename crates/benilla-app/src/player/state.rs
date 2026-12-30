@@ -46,7 +46,7 @@ pub(crate) const DEFAULT_COLLISION_HEIGHT: f32 = 2.027_777_7;
 /// [`crate::net`] replays relayed jump arcs under it so an observer's arc matches the mover's.
 pub(crate) const GRAVITY: f32 = 19.291_105;
 /// Jump take-off speed (yd/s), the reference's.
-pub(super) const JUMP_SPEED: f32 = 7.955_547;
+pub(crate) const JUMP_SPEED: f32 = 7.955_547;
 /// Terminal fall speed (yd/s), `[0x87d894]` and vmangos's `terminalVelocity`; [`crate::net`]'s arc
 /// replay caps at it too.
 pub(crate) const TERMINAL_VELOCITY: f32 = 60.148_003;

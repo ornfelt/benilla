@@ -180,7 +180,7 @@ impl SplineMode {
 /// The variants beyond `Pose` name the opcodes a receiver tells apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RelayVerb {
-    /// Every other relay (start, stop, strafe, jump, turn, start swim, land, facing, modes,
+    /// Every other relay (start, stop, strafe, jump, turn, start swim, land, facing, feather fall,
     /// knockback).
     #[default]
     Pose,
@@ -195,6 +195,12 @@ pub enum RelayVerb {
     /// decides. The client then runs `SetRoot` (`0x7c7340`, also wiping motion) or `ClearRoot`
     /// (`0x7c7370`) unconditionally; vmangos's flags already agree (`MovementHandler.cpp:1064`).
     Root(bool),
+    /// `MSG_MOVE_HOVER`: after the merge the client starts a fall by the word's hover bit, a launch
+    /// with it and one from rest without (`0x61a6b0` → `0x61a620`).
+    Hover,
+    /// `MSG_MOVE_WATER_WALK`: a mover the merge leaves without water walk starts a fall
+    /// (`0x61a430`, `0x61a467`).
+    WaterWalk,
     /// `MSG_MOVE_SET_*_SPEED`'s pose, a plain one: the speed relays' own handler reads the status,
     /// then the new speed (`0x6010e0`, `0x60112e`, `0x601140`), which decodes as the event after
     /// this one, so the packet goes on past the pose. It is none of the 30 relays.
@@ -214,6 +220,8 @@ impl RelayVerb {
             op::MSG_MOVE_ROOT => Self::Root(true),
             op::MSG_MOVE_UNROOT => Self::Root(false),
             op::MSG_MOVE_STOP_SWIM => Self::StopSwim,
+            op::MSG_MOVE_HOVER => Self::Hover,
+            op::MSG_MOVE_WATER_WALK => Self::WaterWalk,
             _ => Self::Pose,
         }
     }
