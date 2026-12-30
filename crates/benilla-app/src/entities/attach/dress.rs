@@ -335,7 +335,11 @@ pub(super) fn spawn_part(
     if skinned {
         child.insert(benilla_world::rig_palette::RigPart(dress.unit));
     }
-    if dress.rigged && part.skinned_mesh.is_some() {
+    if let (true, Some(twin)) = (dress.rigged, &part.skinned_mesh) {
+        child.insert(benilla_world::rig_release::RigTwin {
+            skinned: twin.clone(),
+            stat: part.mesh.clone(),
+        });
         // The reference elects one sphere per object each frame, never one per batch
         // (`0x683340`), so the root's election owns the view cull (`exterior_cull`) and
         // `NoFrustumCulling` keeps Bevy's per-part test away. The `Aabb` then serves only the

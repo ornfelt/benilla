@@ -942,6 +942,7 @@ pub fn plugin(app: &mut App) {
             // Ahead of the sweep that realizes a bound blend twin, or the swap would blink, and of
             // the depth-prime twins, which mirror the tag.
             apply_model_alpha_parts
+                .after(crate::rig_release::RigReclaim)
                 .before(crate::model_render::lazy::realize_bound)
                 .before(crate::zfill::sync_zfill_twins),
         )

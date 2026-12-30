@@ -103,6 +103,11 @@ fn setup_skinned_instance(
     // `joints_root` is the rig's model-space frame: `entity`, a mounted rider's seat anchor or a
     // conform node, while the `AnimationPlayer` and driver stay on `entity`.
     let pose = benilla_world::rig_anim::RigPose::new(joints_root, &d.skeleton);
+    // A rebuild starts over: a record of the last body's rig is not this one's.
+    commands
+        .entity(entity)
+        .insert(benilla_world::rig_release::ReleasableRig)
+        .remove::<benilla_world::rig_release::RigReleased>();
     // The on-replace hook frees the palette slot with the visual.
     let slot = match skins
         .then(|| {
