@@ -144,6 +144,7 @@ pub mod ribbons;
 pub mod ride_frame;
 pub mod rig_anim;
 pub mod rig_palette;
+pub mod rig_release;
 pub mod rig_rider;
 pub mod schedule;
 pub mod sky;

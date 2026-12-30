@@ -19,7 +19,7 @@ use crate::vis_chain::VisChainOnly;
 
 mod lazy;
 mod mat_anim;
-pub(crate) use lazy::{LazyRig, SkinnedTwin};
+pub(crate) use lazy::{LazyRig, SkinnedTwin, REAP_LOW_BONES, REAP_LOW_WATER};
 use mat_anim::tick_anim_materials;
 pub use mat_anim::{
     clocked_twin, playing_seq, register_entity_uv, register_fx_uv, register_tint, sample_mat_anim,
@@ -673,6 +673,8 @@ impl Plugin for DoodadAnimPlugin {
                 gate_doodad_anim,
             )
                 .chain()
+                // A unit in view takes a free slot before a prop does.
+                .after(crate::rig_release::RigReclaim)
                 .before(AnimationSystems),
         );
         // After the park, whose commands carry the mesh a part had: a reap between them would be

@@ -14,8 +14,7 @@ use super::DoodadAnimHost;
 /// Reaping starts below this slot headroom: room for the eager lanes and a stream-in burst.
 pub(crate) const REAP_LOW_WATER: usize = 256;
 
-/// And below this many free bones, the same eighth of the table: a crowd of units runs out of bones
-/// first.
+/// And below this many free bones, the same eighth of the table.
 pub(crate) const REAP_LOW_BONES: u32 = 16_384;
 
 /// Demotions per frame under pressure: enough to outpace a stream-in without a one-frame spike.
