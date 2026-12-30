@@ -41,3 +41,10 @@ python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>
 python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/tb-frame.actual.txt
 # Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text
 # => the built frame is the same file as after the merge before it; frame.txt left as it is
+
+------------------------------------------------------------------
+2026-12-30 21:58 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 93c173bdb (upstream cec64c7e, a fall's height counts the jump)
+------------------------------------------------------------------
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/frame.actual.txt
+# Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text
+# => a landing constructor and a feather-fall check move nothing in the frame; frame.txt left as it is
