@@ -1548,19 +1548,28 @@ mod under_floor {
         );
     }
 
-    /// A moving mover walks off the 10x10 quad; with no floor of ours in reach, the wire's height
-    /// stands.
+    /// A runner with no floor in a moving frame's reach falls (`0x7c61f0`) onto the one 2.10 yd
+    /// down and runs on, where a standing mover keeps the wire's height.
     #[test]
     fn a_moving_mover_still_meets_the_world() {
         let (mut app, e) = half_arrived_world(move_flags::FORWARD);
-        frames(&mut app, 240);
-        assert_eq!(
-            z_of(&app, e),
-            WIRE_Y,
-            "the terrain 2.10 yd down is outside any walking frame's election reach, so there is \
-             no floor of ours to find and the wire's height stands — instead of a per-frame \
-             descent that nothing here would ever end"
-        );
+        app.world_mut().entity_mut(e).insert(crate::net::UnitSpeeds(
+            benilla_protocol::events::MoveSpeeds {
+                run: 2.0,
+                ..Default::default()
+            },
+        ));
+        frames(&mut app, 10);
+        let rm = app.world().get::<RemoteMotion>(e).unwrap();
+        assert_ne!(rm.flags & move_flags::FALLING, 0, "it falls");
+
+        // Two seconds in all, still over the 10x10 quad.
+        frames(&mut app, 110);
+        let rm = app.world().get::<RemoteMotion>(e).unwrap();
+        let [x, _, z] = rm.wow_pos;
+        assert!((x - 4.0).abs() < 0.05, "it ran on at 2 yd/s (x={x:.3})");
+        assert!((z - TERRAIN_Y).abs() < 0.05, "on the terrain (z={z:.3})");
+        assert_eq!(rm.flags, move_flags::FORWARD, "and landed");
     }
 
     /// A moving mover with ground inside the election's reach is put on it.
