@@ -222,6 +222,10 @@ pub(super) fn drive_self_ride(
         None if stopped.is_some() => {
             let id = stopped.expect("checked above").0;
             commands.entity(entity).remove::<SplineStopped>();
+            // A path the root refused puts the mover at its end from 3 yd or more (`0x616d60`).
+            if player.pos.distance_squared(transform.translation) >= 9.0 {
+                player.pos = transform.translation;
+            }
             let _ = net.0.send(ClientCommand::MoveSplineDone {
                 flags: 0,
                 pos: bevy_to_wow(transform.translation),
@@ -239,6 +243,30 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    /// A path our root refused, with no ride behind it: put 3 yd or more off, the mover goes there
+    /// and the ack says so; a nearer end leaves it standing (`0x616d60`).
+    #[test]
+    fn a_refused_path_puts_our_mover_at_its_end() {
+        for (x, stands) in [(20.0, 20.0), (0.0, 0.0)] {
+            let (mut app, entity, rx) = ride_app();
+            let at = Vec3::new(x, 0.0, 0.0);
+            app.world_mut()
+                .entity_mut(entity)
+                .remove::<Spline>()
+                .insert((SplineStopped(9), Transform::from_translation(at)));
+            app.update();
+            assert_eq!(app.world().resource::<Player>().pos.x, stands);
+            let acks: Vec<_> = rx
+                .try_iter()
+                .filter_map(|c| match c {
+                    ClientCommand::MoveSplineDone { pos, spline_id, .. } => Some((pos, spline_id)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(acks, [(bevy_to_wow(at), 9)]);
+        }
+    }
 
     /// A one-system app riding a 2-point self-spline, `Player` mid-strafe as at charge engage.
     fn ride_app() -> (App, Entity, crossbeam_channel::Receiver<ClientCommand>) {

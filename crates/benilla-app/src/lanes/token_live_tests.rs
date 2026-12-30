@@ -1324,6 +1324,59 @@ fn a_listener_reads_a_member_whose_queued_move_a_monster_move_dropped_where_it_s
     assert_eq!(seen, ["0.5,0.6"]);
 }
 
+/// A rooted unit's refused path still stops it (`0x601fee` → `0x6020cd` → `0x618750`): the path it
+/// was on ends, and it is put at the refused one's end from 3 yd or more off, left where it stands
+/// from nearer (`0x616d60`).
+#[test]
+fn a_path_the_root_refuses_stops_its_unit_at_the_paths_end() {
+    for (to, stands) in [([900.0, 600.0, 0.0], 900.0), ([502.0, 600.0, 0.0], 500.0)] {
+        let mut c = seated(0);
+        let from = [500.0, 600.0, 0.0];
+        // A path it crawls along, a yard in 1000 s, when the root comes.
+        c.frame(vec![vec![walk(MATE, from, [501.0, 600.0, 0.0], 1_000_000)]]);
+        let mate = c.app.world().resource::<crate::net::GuidIndex>().0[&MATE];
+        assert!(c.app.world().get::<crate::net::Spline>(mate).is_some());
+        c.frame(vec![
+            vec![SessionEvent::SplineMoveMode {
+                guid: MATE,
+                mode: benilla_protocol::SplineMode::Root,
+                apply: true,
+            }],
+            vec![walk(MATE, from, to, 100_000)],
+        ]);
+        c.frame(vec![]);
+        let world = c.app.world();
+        assert!(world.get::<crate::net::Spline>(mate).is_none(), "{to:?}");
+        let at = world.get::<Transform>(mate).expect("a transform");
+        let x = benilla_assets::coords::bevy_to_wow(at.translation)[0];
+        assert!((x - stands).abs() < 0.1, "sent to {to:?}, it stands at {x}");
+    }
+}
+
+/// A stop under 3 yd from its unit leaves its precast and its nocked arrow alone (`0x6019e4` →
+/// `0x6020fb`); every other monster move ends both (`0x6020e8`, `0x6020ef`).
+#[test]
+fn a_stop_where_a_unit_stands_leaves_its_precast_and_its_arrow() {
+    let near = halt(MATE, [502.0, 600.0, 0.0]);
+    let far = halt(MATE, [510.0, 600.0, 0.0]);
+    let path = walk(MATE, [500.0, 600.0, 0.0], [510.0, 600.0, 0.0], 1000);
+    for (step, keeps) in [(near, true), (far, false), (path, false)] {
+        let mut c = seated(0);
+        let mate = c.app.world().resource::<crate::net::GuidIndex>().0[&MATE];
+        c.app.world_mut().entity_mut(mate).insert((
+            crate::creature_anim::NockLatch,
+            crate::creature_anim::Precast {
+                spell_id: 133,
+                busy: true,
+            },
+        ));
+        c.frame(vec![vec![step]]);
+        let unit = c.app.world().entity(mate);
+        assert_eq!(unit.contains::<crate::creature_anim::NockLatch>(), keeps);
+        assert_eq!(unit.contains::<crate::creature_anim::Precast>(), keeps);
+    }
+}
+
 /// A queued root the monster move's flush applies refuses its path: the flush's root case roots
 /// the mover (`0x618425` → `0x619a00`), and the start tests the root bit after the flush
 /// (`0x6187c2`), so no path installs.
