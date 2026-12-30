@@ -77,8 +77,9 @@ impl Chain {
     /// Open a `Data` directory's archives in [`mount_order`], or a single `.MPQ` file.
     ///
     /// Deviation: an archive that fails to open is an error. In 1.12.1 a failed base archive is
-    /// fatal (Error #134: `0x4038ea` → `0x64d0e0` → `0x64cfa0` → `0x64cc80`, `ExitProcess`) and
-    /// only a failing patch archive is skipped, silently; benilla fails on that too, because a
+    /// fatal (Error #134: `0x4038ef` → `0x64d0e0` → `0x64cfa0` → `0x64cc80`, `ExitProcess`) and
+    /// only a failing patch archive and a missing `speech2.MPQ` (`0x403b5b`) are skipped, silently;
+    /// benilla skips a missing `speech2.MPQ` too but fails on a failing patch archive, because a
     /// skipped corrupt archive surfaces only as missing files far downstream.
     pub fn open(path: &Path) -> Result<Self> {
         let mut archives = Vec::new();
