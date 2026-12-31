@@ -165,6 +165,11 @@ impl CameraViews {
         .any(|(a, b)| (a - b).abs() >= 0.001 || a.is_nan())
     }
 
+    /// The live view's yaw offset, `[cam+0xb8]` of its slot (`0x510e5a`).
+    pub(crate) fn current_yaw(&self) -> f32 {
+        self.views[self.current].yaw
+    }
+
     /// `NextView`/`PrevView`, with no wrap at either end (`0x50faa0`, `0x50fac0`).
     fn step(&self, forward: bool) -> Option<usize> {
         if forward {
@@ -291,6 +296,25 @@ impl ViewBlend {
             Armed::Started => channel.duration(),
             Armed::Already | Armed::AtRest => None,
         }
+    }
+
+    /// The pitch's arm on a return's edge, from the camera's `live` pitch: a flight already going
+    /// there under the same delay and factor goes on. The duration in flight, `None` already there.
+    pub(super) fn arm_pitch(&mut self, live: f32, arm: &Arm) -> Option<f32> {
+        if self.pitch.in_flight() {
+            self.pitch.shift(live - self.pitch.live());
+        } else {
+            self.pitch.snap(live);
+        }
+        match self.pitch.arm(arm) {
+            Armed::Started | Armed::Already => self.pitch.duration(),
+            Armed::AtRest => None,
+        }
+    }
+
+    /// The pitch flight's duration alone.
+    pub(super) fn set_pitch_duration(&mut self, duration: f32) {
+        self.pitch.set_duration(duration);
     }
 
     /// The shared duration, on whichever of the two is armed (`0x51328d`, `0x513297`).

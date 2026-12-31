@@ -3,6 +3,7 @@
 
 use bevy::prelude::*;
 
+use super::camera::PivotPreset;
 use super::{model_pivot_height, wrap_pi, BodyQuery, CameraPivot, Player};
 
 /// Writes this frame onto the driven body and returns its camera-pivot target height;
@@ -21,6 +22,7 @@ pub(super) fn drive(
     landed: bool,
     jump_launched: bool,
     stand_now: u8,
+    preset: PivotPreset,
 ) -> Option<f32> {
     // Scale is left alone: the renderer bakes the display scale in.
     let mut cam_pivot_target = None;
@@ -40,13 +42,7 @@ pub(super) fn drive(
                 -player.jump_zspeed,
             ));
         }
-        // `0x50f880` picks the swim pivot preset off the camera target's own SWIMMING bit, read
-        // from the pitch's word so the two agree on the frame the water starts.
-        cam_pivot_target = pivot_target(
-            pivot,
-            net_entity,
-            move_flags_now & crate::creature_anim::move_flags::SWIMMING != 0,
-        );
+        cam_pivot_target = pivot_target(pivot, net_entity, preset);
         if let Some(mut motion) = motion {
             // The gait pick and the clip's rate read the speed the direction bits select
             // (`0x7c4c90(0)` at `0x5fd1fd` and `0x5fe2f0`), never the speed achieved: a body a wall
@@ -79,17 +75,16 @@ pub(super) fn drive(
 }
 
 /// The camera pivot's target height: the model-local [`CameraPivot`] times the body's raw
-/// `OBJECT_FIELD_SCALE_X`, not the eased render scale, clamped. `swimming` picks the preset as
-/// `0x50f880` does (`0x50f89e`, `cam+0x124`), lower by [`CameraPivot::swim_drop_local`];
+/// `OBJECT_FIELD_SCALE_X`, not the eased render scale, under `preset`, clamped;
 /// [`super::camera::PivotGlide`] glides between presets. `None` until the model attaches: the
 /// reference skips the camera update while the model is unresolved (`0x50e907`), so a display
 /// swap holds, then glides once.
 pub(super) fn pivot_target(
     pivot: Option<&CameraPivot>,
     net: Option<&crate::net::NetEntity>,
-    swimming: bool,
+    preset: PivotPreset,
 ) -> Option<f32> {
-    pivot.map(|p| model_pivot_height(p, net.map_or(1.0, |n| n.scale), swimming))
+    pivot.map(|p| model_pivot_height(p, net.map_or(1.0, |n| n.scale), preset))
 }
 
 /// `WOW_TWIST_GAP=<radians>` pins the counter-twist's yaw gap; the env is read once.

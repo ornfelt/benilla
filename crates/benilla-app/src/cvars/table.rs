@@ -493,6 +493,8 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // The default is that string; Deviation: here the dial multiplies the camera's own rate, because
     // benilla does not change the OS pointer speed, a system-wide setting.
     same("mousespeed", "1.0"),
+    // `mouseInvertYaw` (`0x50b72d`, read at `0x50ff7b`): the pitch invert's twin, with no box.
+    same("mouseInvertYaw", "0"),
     // The zoom-out limit is `cameraDistanceMax × cameraDistanceMaxFactor`, held to [0, 50]
     // (`0x5112d6`). `cameraDistanceMax` (`0x50beb2`, default `0x84fbd0`) has no panel row; its
     // validator `0x50b310` refuses a value outside [0, 50]. The factor is MAX_FOLLOW_DIST
@@ -564,6 +566,21 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("cameraSmoothViewDataSmartYawFactor", "1.0"),
     same("cameraSmoothViewDataAlwaysYawDelay", "0.0"),
     same("cameraSmoothViewDataAlwaysYawFactor", "1.0"),
+    same("cameraSmoothViewDataNeverPitchDelay", "0.0"),
+    same("cameraSmoothViewDataNeverPitchFactor", "0.0"),
+    same("cameraSmoothViewDataSmartPitchDelay", "0.0"),
+    same("cameraSmoothViewDataSmartPitchFactor", "1.0"),
+    same("cameraSmoothViewDataAlwaysPitchDelay", "0.0"),
+    same("cameraSmoothViewDataAlwaysPitchFactor", "0.0"),
+    // The pitch's return, off in stock (`0x50ba55`, read at `0x510795`), and the band it returns
+    // into, degrees looking down (`0x50bef5`, `0x50bf18`, read at `0x510bbf`), `0x50b380`.
+    same("cameraSmoothPitch", "0"),
+    same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch),
+    same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch),
+    // The band the yaw returns into, degrees from behind (`0x50bf3b`, `0x50bf5e`, read at
+    // `0x510bee`), `0x50b3c0`.
+    same("cameraYawSmoothMin", "0.0").checked(benilla_ui::script::check_camera_yaw),
+    same("cameraYawSmoothMax", "0.0").checked(benilla_ui::script::check_camera_yaw),
     // `cameraCustomViewSmoothing` (`0x50bad0`, read at `0x50fc33`): with it set, a customised view
     // still takes the auto-return.
     same("cameraCustomViewSmoothing", "0"),
@@ -589,6 +606,10 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // The pitch bias's ease-back once the pivot lets go, deg/s (`[0xbe0fc8]`; `0x512a50` divides
     // |Δ| by rate · π/180 for the duration); no panel row.
     same("cameraTargetSmoothSpeed", "90.0").checked(benilla_ui::script::check_camera_rate),
+    // The framing pivot's glide, yd/s (`0x50b8e8`, read at `0x51274e`), `0x50c040`.
+    same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay),
+    // Zoomed in, the pivot follows the posed head unless this is set (`0x50bd83`, `0x50cb9a`).
+    same("cameraHeightIgnoreStandState", "0"),
     // `cameraWaterCollision` `[0xbe1088]` "1" (`0x50bd63`, `0x82e748`): one register, two consumers
     // that must ship together. `0x50e5ec` builds it; its `0xf0000` nibble joins the trace mask of
     // all three `0x50e570` queries (reaching `0x69cc13`), and `0x50e629` tests it to lift the sweep

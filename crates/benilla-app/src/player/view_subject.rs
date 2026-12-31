@@ -317,6 +317,7 @@ mod tests {
                 CameraPivot {
                     height_local: 2.0,
                     swim_drop_local: 0.0,
+                    posture_drops_local: [0.0; 9],
                 },
                 crate::net::NetEntity {
                     kind: benilla_protocol::EntityKind::Unit,

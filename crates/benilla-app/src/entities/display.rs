@@ -163,6 +163,9 @@ pub(crate) struct DisplayModel {
     /// standing height less `StandSeq.max.z − SwimSeq.max.z` (`0x50ccf6`), picked on
     /// `MOVEFLAG_SWIMMING` (`0x50f880`); `0.0` without a Swim sequence, the reference's own guard.
     pub(super) swim_pivot_drop_local: f32,
+    /// How far its near preset drops in each stand state
+    /// ([`benilla_formats::M2Bounds::posture_pivot_drops`]).
+    pub(super) posture_pivot_drops_local: [f32; 9],
     /// The selection ring's radius in model-local yards before scale, the Stand footprint
     /// `sqrt(0.5 · sqrt(dx² + dy²))`, scaled by `OBJECT_FIELD_SCALE_X` (`0x608e00`/`0x60aee0`).
     pub(super) ground_radius_local: f32,
@@ -300,6 +303,7 @@ pub(crate) fn empty_shell() -> DisplayModel {
         first_seq_span: None,
         pivot_height_local: 0.0,
         swim_pivot_drop_local: 0.0,
+        posture_pivot_drops_local: [0.0; 9],
         ground_radius_local: 0.0,
         portrait_camera: None,
         cameras: std::sync::Arc::new([]),
@@ -352,6 +356,7 @@ pub(super) fn build_parts(
     let mut first_seq_span = None;
     let mut pivot_height_local = 0.0;
     let mut swim_pivot_drop_local = 0.0;
+    let mut posture_pivot_drops_local = [0.0; 9];
     let mut ground_radius_local = 0.0;
     let mut portrait_camera = None;
     let mut cameras: std::sync::Arc<[benilla_assets::PortraitCamera]> = std::sync::Arc::new([]);
@@ -382,6 +387,7 @@ pub(super) fn build_parts(
                     .unwrap_or_else(|| 0.9 * (b.bbox_max[2] - b.bbox_min[2]).max(0.0))
             });
             swim_pivot_drop_local = model.bounds.map_or(0.0, |b| b.swim_pivot_drop);
+            posture_pivot_drops_local = model.bounds.map_or([0.0; 9], |b| b.posture_pivot_drops);
             bbox_z_local = model
                 .bounds
                 .map_or(0.0, |b| (b.bbox_max[2] - b.bbox_min[2]).max(0.0));
@@ -529,6 +535,7 @@ pub(super) fn build_parts(
     dm.first_seq_span = first_seq_span;
     dm.pivot_height_local = pivot_height_local;
     dm.swim_pivot_drop_local = swim_pivot_drop_local;
+    dm.posture_pivot_drops_local = posture_pivot_drops_local;
     dm.ground_radius_local = ground_radius_local;
     dm.portrait_camera = portrait_camera;
     dm.cameras = cameras;

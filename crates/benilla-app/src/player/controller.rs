@@ -366,21 +366,9 @@ pub(super) fn control(
             camera_view::scope_edge(views, &mut rig, &mut cam, player.facing(), scoped.active());
         }
     }
-    // Far sight turns the auto-follow off: our facing is not "behind" for a body we only watch.
-    let follow_cfg = camera::FollowConfig {
-        style: if view_subject.remote.is_some() {
-            camera::FollowStyle::Never
-        } else {
-            pointer.3.style
-        },
-        tracking_style: if view_subject.remote.is_some() {
-            camera::FollowStyle::Never
-        } else {
-            pointer.3.tracking_style
-        },
-        view_customised: pointer.6.as_ref().is_some_and(|v| v.current_customised()),
-        ..*pointer.3
-    };
+    let follow_cfg = pointer
+        .3
+        .on_subject(view_subject.remote.is_some(), pointer.6.as_deref());
     let dt = time.delta_secs();
     // Free fly reads no keys while an EditBox is `typing` (not the per-key `consumed`, a binding's
     // concern); `binds` applied that gate when it latched, and the dev chords ignore it.
@@ -580,15 +568,23 @@ pub(super) fn control(
                 0.0,
                 player.pos,
                 head,
-                body.single().ok().and_then(|(_, _, _, pivot, .., net)| {
-                    // The pivot preset follows the body's own SWIMMING (`0x50f880`), here the
-                    // last streamed word, which `wire_in` merges from the server's poses.
-                    body_pose::pivot_target(
-                        pivot,
-                        net,
-                        player.move_flags() & crate::creature_anim::move_flags::SWIMMING != 0,
-                    )
-                }),
+                body.single()
+                    .ok()
+                    .and_then(|(_, _, motion, pivot, .., net)| {
+                        // The pivot preset follows the body's own SWIMMING (`0x50f880`), here the
+                        // last streamed word, which `wire_in` merges from the server's poses.
+                        body_pose::pivot_target(
+                            pivot,
+                            net,
+                            camera::PivotPreset::pick(
+                                player.move_flags() & crate::creature_anim::move_flags::SWIMMING
+                                    != 0,
+                                rig.target_distance,
+                                motion.map_or(0, |m| m.stand_state),
+                                dynamics.options.ignore_stand_state,
+                            ),
+                        )
+                    }),
                 view_subject,
                 &mut rig,
                 &mut cam,
@@ -1034,6 +1030,12 @@ pub(super) fn control(
             landed,
             jumped && !knocked,
             stand_now,
+            camera::PivotPreset::pick(
+                move_flags_now & move_flags::SWIMMING != 0,
+                rig.target_distance,
+                stand_now,
+                dynamics.options.ignore_stand_state,
+            ),
         );
 
         // The camera sweep's root: the capsule's top hemisphere centre, not the framing pivot.
