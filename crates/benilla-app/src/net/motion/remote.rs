@@ -722,7 +722,7 @@ pub(in crate::net) fn reckon(
             && modes & move_flags::SWIMMING == 0
             && rm.pitch > crate::player::WATER_WALK_PITCH_FLOOR;
         let water = water_walk
-            .then(|| liquid.liquid_at(e, rm.wow_pos).map(|hit| hit.surface_z))
+            .then(|| liquid.water_floor_at(e, rm.wow_pos))
             .flatten();
         let mask = crate::player::mover::class_word(owner.driven, water.is_some(), owner.ghost);
         // A pass whose world query fails, over a world not loaded, skips the time left

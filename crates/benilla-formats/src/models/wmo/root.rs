@@ -45,6 +45,9 @@ pub struct WmoGroupInfo {
     /// `groupFlags & 0x40000`: draw [`WmoRoot::skybox`] instead of the `Light.dbc` dome. A corpus
     /// correlation (`benilla-extract skyboxscan`): only roots with a non-empty MOSB set it.
     pub show_skybox: bool,
+    /// `groupFlags & 0x2000`: the outdoor liquid query `0x6a4e00` skips the group (its one caller
+    /// passes that mask, `0x69b570`), so its pool answers only a subject in the group.
+    pub indoor: bool,
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
 }
@@ -225,6 +228,7 @@ fn parse_wmo_group_infos(bytes: &[u8]) -> Vec<WmoGroupInfo> {
             WmoGroupInfo {
                 interior: (flags & 0x48) == 0,
                 show_skybox: (flags & 0x40000) != 0,
+                indoor: (flags & 0x2000) != 0,
                 bbox_min: [f(4), f(8), f(12)],
                 bbox_max: [f(16), f(20), f(24)],
             }

@@ -8,21 +8,21 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 use crate::liquid::{
-    camera_claim, describe_at, liquid_at, player_claim, unit_claim, water_surface_at, LiquidClaim,
-    LiquidHit, LiquidSoundSource, RoomPlacements, Underwater, WaterChunkInfo,
+    camera_claim, describe_at, liquid_at, player_claim, unit_claim, water_floor_at,
+    water_surface_at, LiquidClaim, LiquidHit, LiquidSoundSource, RoomPlacements, Underwater,
+    WaterChunkInfo,
 };
 use crate::surface::SurfaceUnderfoot;
 use crate::terrain_stream::CurrentArea;
 use crate::wmo_portal::{
-    CameraInteriorClaim, CurrentAreaInterior, CurrentWmoInterior, PlayerAreaRoom, PlayerWmoRoom,
-    UnitWmoRoom,
+    CameraInteriorClaim, CurrentAreaInterior, CurrentWmoInterior, PlayerAreaRoom, UnitWmoRoom,
 };
 
-/// Whose question it is: inside a building only that placement's MLIQ answers, outdoors only the
-/// ADT's.
+/// Whose question it is: inside a building only the subject's own group's liquid answers, outdoors
+/// the exterior groups' and the ADT's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Subject {
-    /// The player's own body, from the interior down-ray `wmo_portal` runs each frame.
+    /// The player's own body, from the faces-only down-ray `wmo_portal` runs each frame.
     Player,
     /// The camera eye: the reference's `[0xc7b748]` branch of the environment probe `0x6809c0`.
     /// It differs from the body when the camera is outside the feet's room, and decides the
@@ -90,6 +90,17 @@ impl UnitLiquid<'_, '_> {
         let claim = unit_claim(self.unit_rooms.get(unit).ok(), &self.placements);
         liquid_at(over, wow, claim)
     }
+
+    /// The water `unit` can stand on at `wow` ([`water_floor_at`]).
+    pub fn water_floor_at(&self, unit: Entity, wow: [f32; 3]) -> Option<f32> {
+        let over = self
+            .index
+            .over(wow[0], wow[1])
+            .iter()
+            .filter_map(|&e| self.liquids.get(e).ok());
+        let claim = unit_claim(self.unit_rooms.get(unit).ok(), &self.placements);
+        water_floor_at(over, wow, claim)
+    }
 }
 
 /// The world, asked about a point; read-only, so it never conflicts with a caller's parameters.
@@ -102,7 +113,6 @@ pub struct WorldPoint<'w, 's> {
     sound_sources: Query<'w, 's, (&'static LiquidSoundSource, &'static WaterChunkInfo)>,
     /// The placed buildings a room's whole-group submersion override resolves against.
     placements: RoomPlacements<'w, 's>,
-    player_room: Res<'w, PlayerWmoRoom>,
     eye_room: Res<'w, CameraInteriorClaim>,
     unit_rooms: Query<'w, 's, &'static UnitWmoRoom>,
     underwater: Res<'w, Underwater>,
@@ -124,7 +134,6 @@ pub fn init_world_point_resources(world: &mut bevy::prelude::World) {
     world.init_resource::<crate::liquid::WaterIndex>();
     world.init_resource::<Underwater>();
     world.init_resource::<crate::liquid::SubmergedEye>();
-    world.init_resource::<PlayerWmoRoom>();
     world.init_resource::<CameraInteriorClaim>();
     world.init_resource::<bevy::prelude::Assets<benilla_assets::WmoModel>>();
     world.init_resource::<bevy::prelude::Assets<benilla_assets::AdtTile>>();
@@ -160,14 +169,14 @@ impl WorldPoint<'_, '_> {
     /// Whose liquid answers for `who`.
     pub fn claim(&self, who: Subject) -> LiquidClaim {
         match who {
-            Subject::Player => player_claim(&self.player_room, &self.placements),
+            Subject::Player => player_claim(&self.area_room, &self.placements),
             Subject::Eye => camera_claim(&self.eye_room, &self.placements),
             Subject::Unit(e) => unit_claim(self.unit_rooms.get(e).ok(), &self.placements),
         }
     }
 
     /// The loaded surfaces whose box covers `wow`'s XY.
-    fn over(&self, wow: [f32; 3]) -> impl Iterator<Item = &WaterChunkInfo> {
+    fn over(&self, wow: [f32; 3]) -> impl Iterator<Item = &WaterChunkInfo> + Clone {
         self.index
             .over(wow[0], wow[1])
             .iter()
@@ -181,9 +190,14 @@ impl WorldPoint<'_, '_> {
         self.claim(who) != LiquidClaim::Unknown
     }
 
-    /// The liquid at `wow` for this subject, nearest surface first, lava and slime included.
+    /// The liquid this subject is in at `wow`, lava and slime included; `None` above its surface.
     pub fn liquid_at(&self, who: Subject, wow: [f32; 3]) -> Option<LiquidHit> {
         liquid_at(self.over(wow), wow, self.claim(who))
+    }
+
+    /// The surface a water-walking subject stands on at `wow`, below it or over it.
+    pub fn water_floor_at(&self, who: Subject, wow: [f32; 3]) -> Option<f32> {
+        water_floor_at(self.over(wow), wow, self.claim(who))
     }
 
     /// The water surface height at `wow`: [`Self::liquid_at`] without magma and slime.
@@ -346,6 +360,25 @@ mod tests {
     use super::*;
     use crate::wmo_portal::WmoRoom;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// The player's liquid is its own ray's group's, not the render seed's.
+    #[test]
+    fn the_players_claim_is_the_area_room() {
+        let mut world = World::new();
+        super::init_world_point_resources(&mut world);
+        let instance = world.spawn_empty().id();
+        let room = WmoRoom { instance, group: 7 };
+        world.insert_resource(PlayerAreaRoom(Some(room)));
+        world.insert_resource(crate::wmo_portal::PlayerWmoRoom(Some(WmoRoom {
+            instance,
+            group: 8,
+        })));
+        world
+            .run_system_once(move |point: WorldPoint| {
+                assert_eq!(point.claim(Subject::Player), LiquidClaim::inside(room));
+            })
+            .unwrap();
+    }
 
     #[test]
     fn a_unit_subject_resolves_to_that_units_own_room() {

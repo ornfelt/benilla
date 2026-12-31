@@ -911,3 +911,81 @@ fn deeprun_tram_undersea_claims_its_own_mfog() {
         target.end
     );
 }
+
+/// A swimmer's room holds the water it swims in: under every wet cell of Undercity and Stormwind,
+/// the entity ray's group is the pool's own or one wet there too, bar the few under a walkway or a
+/// wall. The liquid query reads that one group (`0x69dc5e`, `0x69dcab`), so the cells two groups
+/// share must be wet in both.
+#[test]
+fn the_entity_rays_group_holds_the_water_over_it() {
+    if benilla_formats::wow_data().is_none() {
+        eprintln!("skipping: no WoW client data");
+        return;
+    }
+    let group_at = |m: &WmoModel, at: [f32; 3]| {
+        super::seed::down_ray_claim(
+            &m.group_collision_tris,
+            &m.group_collision_bounds,
+            &m.group_collision_grids,
+            &m.group_nav,
+            [at[0], at[1], at[2] + super::interior::POSITION_PROBE_LIFT],
+            None,
+            EXTERIOR,
+        )
+        .filter(|c| !c.outdoor)
+        .map(|c| c.group)
+    };
+    // The surface a group's grid has over a model-space XY.
+    let surface = |lq: &benilla_formats::LiquidMesh, x: f32, y: f32| {
+        let (cols, rows) = (lq.grid[0] as usize, lq.grid[1] as usize);
+        let (o, step) = (lq.positions[0], lq.positions[1][0] - lq.positions[0][0]);
+        let (a, b) = ((x - o[0]) / step, (y - o[1]) / step);
+        let inside = a >= 0.0 && b >= 0.0 && a < (cols - 1) as f32 && b < (rows - 1) as f32;
+        let (i, j) = (a as usize, b as usize);
+        (inside && lq.wet[j * (cols - 1) + i]).then(|| lq.positions[j * cols + i][2])
+    };
+    const STORMWIND: &str = r"world\wmo\azeroth\buildings\stormwind\stormwind.wmo";
+    for (wmo, least_shared) in [(UNDERCITY.wmo, 150), (STORMWIND, 100)] {
+        let subject = load_subject(wmo, None);
+        let m = &subject.model;
+        let (mut own, mut shared, mut dry) = (0, 0, 0);
+        for (gi, lq) in m.group_liquids.iter().enumerate() {
+            let Some(lq) = lq else { continue };
+            let cols = lq.grid[0] as usize;
+            for cell in (0..lq.wet.len()).filter(|&c| lq.wet[c]) {
+                let v = (cell / (cols - 1)) * cols + cell % (cols - 1);
+                let (p, q) = (lq.positions[v], lq.positions[v + cols + 1]);
+                let at = [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), p[2] - 1.5];
+                match group_at(m, at) {
+                    Some(g) if g == gi => own += 1,
+                    Some(g) => {
+                        let over = m.group_liquids[g]
+                            .as_ref()
+                            .and_then(|l| surface(l, at[0], at[1]));
+                        if over.is_some_and(|z| at[2] < z) {
+                            shared += 1;
+                        } else {
+                            dry += 1;
+                        }
+                    }
+                    None => {} // rock under the pool's floor
+                }
+            }
+        }
+        assert!(
+            own > 2000 && shared >= least_shared,
+            "{wmo}: {own} own, {shared} shared"
+        );
+        assert!(
+            dry * 15 < own,
+            "{wmo}: {dry} dry under water, {own} in their own"
+        );
+    }
+
+    // The room `liquid::real_data` reads Undercity's lower slime from.
+    let undercity = load_subject(UNDERCITY.wmo, Some(&UNDERCITY));
+    let placed = undercity.placed.as_ref().expect("placed");
+    let eye = wow_to_bevy([1732.68, 187.01, -63.59]);
+    let local = bevy_to_wow(placed.local_from_world.transform_point3(eye));
+    assert_eq!(group_at(&undercity.model, local), Some(182));
+}

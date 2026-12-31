@@ -896,8 +896,8 @@ fn eval_clamp_job(
             let wow = bevy_to_wow(job.translation);
             let who = benilla_world::world_point::Subject::Unit(job.entity);
             points
-                .liquid_at(who, wow)
-                .map(|l| job.translation.y + (l.surface_z - wow[2]))
+                .water_floor_at(who, wow)
+                .map(|z| job.translation.y + (z - wow[2]))
         })
         .flatten();
     if let Some((pxz, py)) = job.continuing {
@@ -1146,9 +1146,7 @@ pub(in crate::net) fn ground_clamp_creatures(
                 .then(|| {
                     let wow = bevy_to_wow(at);
                     let who = benilla_world::world_point::Subject::Unit(entity);
-                    points
-                        .liquid_at(who, wow)
-                        .map(|l| at.y + (l.surface_z - wow[2]))
+                    points.water_floor_at(who, wow).map(|z| at.y + (z - wow[2]))
                 })
                 .flatten()
         };

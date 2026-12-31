@@ -45,8 +45,8 @@ fn ride_z(
         player.swimming,
         player.mover_pitch,
         points
-            .liquid_at(benilla_world::world_point::Subject::Player, wow)
-            .map(|l| pos.y + (l.surface_z - wow[2])),
+            .water_floor_at(benilla_world::world_point::Subject::Player, wow)
+            .map(|z| pos.y + (z - wow[2])),
     );
     crate::net::grounded_y(pos.y, floor, water, player.modes.hover)
 }

@@ -256,7 +256,7 @@ pub(super) fn drain_chat_input(
                             wow[0],
                             wow[1],
                             wow[2],
-                            match world.interior() {
+                            match world.area_interior() {
                                 Some(k) => format!(
                                     "wmo {} nameSet {} group {}",
                                     k.wmo_id, k.name_set, k.group_area_id

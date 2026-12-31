@@ -49,7 +49,7 @@ use crate::terrain_stream::{terrain_height_under, PropLobeLight, TerrainStreamer
 pub struct CurrentWmoInterior(pub Option<WmoInteriorKeys>);
 
 /// The room the player stands in: the claim [`CurrentWmoInterior`] names, as a placement identity.
-/// It scopes the liquid query: a building's MLIQ pool holds only a subject in that placement.
+/// The portal flood's; the liquid query reads [`PlayerAreaRoom`].
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerWmoRoom(pub Option<WmoRoom>);
 
@@ -119,7 +119,8 @@ pub(crate) const POSITION_PROBE_LIFT: f32 = 0.1;
 pub struct CurrentAreaInterior(pub Option<WmoInteriorKeys>);
 
 /// The room [`CurrentAreaInterior`] names, as a placement and a group of it: the group record the
-/// down-ray attach hung on the node, which `0x670540` → `0x69db30` → `0x69d4f0` reads back.
+/// down-ray attach hung on the node, which `0x670540` → `0x69db30` → `0x69d4f0` reads back, and the
+/// liquid sample `0x69dc30` with it.
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerAreaRoom(pub Option<WmoRoom>);
 
@@ -265,7 +266,7 @@ pub(super) fn track_current_interior(
                 name_set: u32::from(inst.name_set),
                 group_area_id: model.group_nav.get(gi).map_or(0, |g| g.area_table_id),
             };
-            // The same claim as a placement identity, the liquid query's scope key.
+            // The same claim as a placement identity.
             let room = WmoRoom {
                 instance: entity,
                 group: gi as u16,
@@ -290,8 +291,8 @@ const UNIT_ROOM_RESAMPLE_DIST_SQ: f32 = 0.25 * 0.25;
 
 /// Maintain [`UnitWmoRoom`] on every net entity with the faces-only down-ray of the zone-text
 /// claim, cast from the unit's own position as the client casts its position legs (`0x6a8a20`).
-/// Which leg the reference's per-unit liquid depth uses, and whether it scopes to the group rather
-/// than the placement, is untraced.
+/// The reference's liquid sample reads the group this names and no other (`0x69dc5e` →
+/// `0x69d4f0`, `0x69dcab` → `0x6b9f10`).
 pub(super) fn track_unit_interiors(
     mut commands: Commands,
     wmos: Res<Assets<WmoModel>>,
@@ -494,9 +495,10 @@ pub fn indoor_verdict_at<'a, K: Copy>(
     // record hangs off the attach, and the footprint ray only picks the bake colours.
     let room = Some((key, claim.group));
     // The footprint sample, on the winning placement only (an unbounded upward retry would let a
-    // deck overhead adopt a unit in the open); the down-ray lane never retries upward (`0x6a8ab0`).
+    // deck overhead adopt a unit in the open); the down-ray lane samples along the cast that won
+    // (`0x6a8b82` takes its segment).
     let sample = footprint_sample(model, probe_local).or_else(|| {
-        matches!(attach, LightAttach::Containment)
+        (claim.up || matches!(attach, LightAttach::Containment))
             .then(|| footprint_sample_above(model, probe_local))
             .flatten()
     });
@@ -536,7 +538,10 @@ type NearestClaim<'m, 'a, K> = (
 );
 
 /// An attach ray's one global nearest hit (`0x6a8a20`, `0x6a8840`): each placement's claim from
-/// `probe_world`, classified under `mask`, the nearest across placements winning.
+/// `probe_world`, classified under `mask`, the nearest across placements winning. Both lanes cast
+/// again 1000 yd up when the downward pass found nothing: the containment lane whenever no face lay
+/// below (`0x6a9093`), the down-ray lane only with no terrain below either (`0x6a8aa8`-`0x6a8ab0`),
+/// racing the terrain overhead as it did the ground.
 fn nearest_claim<'m, 'a, K: Copy>(
     wmos: &'m Assets<WmoModel>,
     instances: &[(K, &'a WmoPortalInstance)],
@@ -548,10 +553,12 @@ fn nearest_claim<'m, 'a, K: Copy>(
 ) -> Option<NearestClaim<'m, 'a, K>> {
     let terrain = terrain_height_under(streamer, adt_tiles, probe_world);
     let mut best: Option<NearestClaim<'m, 'a, K>> = None;
-    // The containment lane's upward retry (`0x6a9093`, +1000 yd) runs only when the whole downward
-    // pass found nothing, so no claim is arbitrated against one cast the other way.
+    let ground_below = terrain.is_some_and(|z| z <= probe_world.y);
+    let retries = matches!(attach, LightAttach::Containment) || !ground_below;
+    // The retry runs only when the whole downward pass found nothing, so no claim is arbitrated
+    // against one cast the other way.
     for retry_up in [false, true] {
-        if retry_up && (best.is_some() || !matches!(attach, LightAttach::Containment)) {
+        if retry_up && (best.is_some() || !retries) {
             break;
         }
         for (key, inst) in instances.iter().copied() {
@@ -587,6 +594,13 @@ fn nearest_claim<'m, 'a, K: Copy>(
             let Some(claim) = claim else {
                 continue;
             };
+            // The down-ray lane's race overhead: terrain strictly nearer than the face wins.
+            if retry_up
+                && matches!(attach, LightAttach::DownRay)
+                && terrain.is_some_and(|z| z - probe_world.y < claim.depth)
+            {
+                continue;
+            }
             if best.as_ref().is_none_or(|(b, ..)| claim.depth < b.depth) {
                 best = Some((claim, model, inst, probe_local, key));
             }
@@ -1165,6 +1179,19 @@ mod tests {
             floor_model(0, -1.0, 0, 202),
         ]);
         assert_eq!(track(&mut world).0, keys(0, 202));
+    }
+
+    /// With no face and no terrain below, the ray casts again upward (`0x6a8ab0`): a swimmer over a
+    /// pool with no floor is in the group of the nearest face overhead.
+    #[test]
+    fn a_player_over_no_floor_takes_the_room_overhead() {
+        let (mut world, placed) = trackers_world(vec![
+            floor_model(11, 9.0, 0, 101),
+            floor_model(22, 6.0, 0, 202),
+        ]);
+        assert_eq!(track(&mut world).0, keys(22, 202));
+        let room = world.resource::<PlayerAreaRoom>().0.expect("an area room");
+        assert_eq!((room.instance, room.group), (placed[1], 0));
     }
 
     /// A unit's room is the same nearest claim (`0x6a8a20` from its position); on an exterior group

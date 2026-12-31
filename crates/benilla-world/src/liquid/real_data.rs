@@ -4,7 +4,8 @@
 use bevy::prelude::*;
 
 use super::query::{
-    liquid_at, submersion_at, wet_footprint, LiquidClaim, LiquidSource, WaterChunkInfo, WmoPool,
+    liquid_at, submersion_at, surfaces_at, wet_footprint, LiquidClaim, LiquidSource,
+    WaterChunkInfo, WmoPool,
 };
 use crate::wmo_portal::WmoRoom;
 use benilla_assets::coords::{bevy_to_wow, placement_rotation, wow_to_bevy};
@@ -141,16 +142,17 @@ fn lq_ref(lq: &LiquidMesh) -> &LiquidMesh {
     lq
 }
 
-/// The surface the query answers at a position, and the highest wet vertex of those over its XY.
+/// The surface the claim reads at a position, over it or under it, and the highest wet vertex of
+/// those over its XY.
 fn verdict(map: &str, wow: [f32; 3], claim: LiquidClaim) -> Option<(f32, f32)> {
     let all = liquid_scene(map, wow)?.surfaces;
-    let hit = liquid_at(all.iter(), wow, claim)?;
+    let surface = surfaces_at(all.iter(), wow, claim).next()?;
     let old = all
         .iter()
         .filter(|w| w.surface_z_at(wow[0], wow[1]).is_some())
         .map(|w| w.chunk_max_z())
         .fold(f32::MIN, f32::max);
-    Some((hit.surface_z, old))
+    Some((surface, old))
 }
 
 /// Blackrock's lava stairs at `-7531.21 -1123.64 172.58`, in `blackrock.wmo` group 038: a 55×82
@@ -271,10 +273,14 @@ fn undercitys_upper_channels_do_not_submerge_the_rooms_below() {
         "the surfaces over the eye are Undercity's upper channels at 51.98 (got {overhead:?})"
     );
 
-    // They belong to the eye's own placement, so only the floor can reject them.
-    let room = scene
-        .containing_room(eye)
-        .expect("the eye stands inside a placement");
+    // They belong to the eye's own placement, so only the group can reject them: the ray under the
+    // eye names group 182 (`wmo_portal::audit`).
+    let room = WmoRoom {
+        group: 182,
+        ..scene
+            .containing_room(eye)
+            .expect("the eye stands inside a placement")
+    };
     assert!(
         scene.model_of(room).contains("undercity"),
         "the containing placement is Undercity (got {})",
@@ -294,7 +300,7 @@ fn undercitys_upper_channels_do_not_submerge_the_rooms_below() {
             LiquidClaim::inside(room)
         ),
         Submersion::Slime,
-        "the floor bounds the pool to its room; it does not cost the room its own swim"
+        "its own group's slime"
     );
     let hit = liquid_at(
         scene.surfaces.iter(),
@@ -361,4 +367,37 @@ fn the_felfire_channel_falls_about_a_tenth_of_a_yard_per_yard() {
         (slope - 0.099).abs() < 0.005,
         "the channel's gradient over 60 yd (got {slope})"
     );
+}
+
+/// The Northshire Abbey fountain, `abbeygate01` group 0: an exterior group's pool, which a subject
+/// outdoors stands in.
+#[test]
+fn the_northshire_fountain_is_water_outdoors() {
+    let Some(scene) = liquid_scene("Azeroth", [-8900.0, -160.0, 82.0]) else {
+        eprintln!("skipping: no WoW client data");
+        return;
+    };
+    let fountain = scene
+        .surfaces
+        .iter()
+        .find(|w| w.exterior_pool())
+        .expect("the abbey's gate is placed here");
+    let ([lo, hi], z) = (fountain.xy_bounds().expect("wet"), fountain.chunk_max_z());
+    let feet = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), z - 0.2];
+    let hit = liquid_at(scene.surfaces.iter(), feet, LiquidClaim::Outdoors).expect("the fountain");
+    assert!((hit.surface_z - z).abs() < 0.05, "got {}", hit.surface_z);
+}
+
+/// Kalimdor tile 26_54, the one shipped place with a cell wet in two layers: a sheet at −23.47
+/// under the open sea. A swimmer at the top is in the sea.
+#[test]
+fn the_veiled_sea_answers_over_the_sheet_under_it() {
+    let at = |z| [-12204.0_f32, 3066.0, z];
+    let Some(scene) = liquid_scene("Kalimdor", at(0.0)) else {
+        eprintln!("skipping: no WoW client data");
+        return;
+    };
+    let hit = |z| liquid_at(scene.surfaces.iter(), at(z), LiquidClaim::Outdoors).expect("the sea");
+    assert_eq!(hit(-1.0).surface_z, 0.0);
+    assert!((hit(-30.0).surface_z - -23.47).abs() < 0.05);
 }
