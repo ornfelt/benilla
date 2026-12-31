@@ -67,3 +67,10 @@ python frame_sections.py <scratch>/gfx_frame.actual.txt <scratch>/tb_frame.actua
 python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <temp>/frame.actual.txt
 # Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text, exit 0
 # => a system that drops one query and its early return moves nothing in the frame; frame.txt left as it is
+
+------------------------------------------------------------------
+2026-12-31 13:14 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through e42c1fb56 (upstream cbb67b6f, 7a1f4852, 6939ddc3: camera CVars, pitch return, posed near pivot)
+------------------------------------------------------------------
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/tb_frame.actual.txt --show Last
+# Last: differs (+1 -0, 32 numbered lines moved), benilla_gfx::title::update_title, the known staleness since 5fbf3f86; every other section the same text, exit 0
+# => three camera commits that add no system and change no system's parameters move nothing in the frame; frame.txt left as it is
