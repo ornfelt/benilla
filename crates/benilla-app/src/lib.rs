@@ -75,6 +75,8 @@ mod local_state;
 mod minimap;
 mod nameplates;
 mod names;
+#[cfg(windows)]
+mod native_fault;
 mod net;
 mod no_install;
 mod npc_text;
