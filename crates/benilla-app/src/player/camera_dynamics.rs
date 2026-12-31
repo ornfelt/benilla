@@ -69,6 +69,10 @@ pub(crate) struct CameraOptions {
     pub(crate) surface_pitch: f32,
     /// `cameraSubmergePitch`, degrees: above 0 the surface band levels a swimmer.
     pub(crate) submerge_pitch: f32,
+    /// `cameraSurfaceFinalPitch` and `cameraSubmergeFinalPitch`, degrees looking down: where the
+    /// view turns on surfacing and on diving under ([`super::camera_water::crossing_pitch`]).
+    pub(crate) surface_final_pitch: f32,
+    pub(crate) submerge_final_pitch: f32,
 }
 
 /// Applies a camera option CVar change. An out-of-range smooth speed, tilt time or bob rate never
@@ -85,6 +89,8 @@ pub(crate) fn on_cvar(
         "cameradive" => opts.dive = v != 0.0,
         "camerasurfacepitch" => opts.surface_pitch = v,
         "camerasubmergepitch" => opts.submerge_pitch = v,
+        "camerasurfacefinalpitch" => opts.surface_final_pitch = v,
+        "camerasubmergefinalpitch" => opts.submerge_final_pitch = v,
         "camerapivotdxmax" => opts.pivot_dx_max = v,
         "camerapivotdymin" => opts.pivot_dy_min = v,
         "cameratargetsmoothspeed" => opts.target_smooth_speed = v,
@@ -111,6 +117,8 @@ impl Default for CameraOptions {
             dive: true,
             surface_pitch: 0.0,
             submerge_pitch: 18.0,
+            surface_final_pitch: 5.0,
+            submerge_final_pitch: 5.0,
             pivot_dx_max: PIVOT_DX_MAX_DEFAULT,
             pivot_dy_min: PIVOT_DY_MIN_DEFAULT,
             target_smooth_speed: TARGET_SMOOTH_SPEED_DEFAULT,

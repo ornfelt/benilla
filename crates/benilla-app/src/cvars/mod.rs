@@ -1572,6 +1572,14 @@ mod tests {
             d["cameraHeightIgnoreStandState"] != 0.0,
             camera_opts.ignore_stand_state
         );
+        assert_eq!(
+            d["cameraSurfaceFinalPitch"],
+            camera_opts.surface_final_pitch
+        );
+        assert_eq!(
+            d["cameraSubmergeFinalPitch"],
+            camera_opts.submerge_final_pitch
+        );
         assert_eq!(d["cameraPivot"] != 0.0, camera_opts.pivot);
         assert!(camera_opts.pivot, "the binary registers cameraPivot \"1\"");
         assert_eq!(
@@ -1923,6 +1931,11 @@ mod tests {
         apply(&mut app, "cameraHeightIgnoreStandState", "1");
         let options = res::<crate::player::camera_dynamics::CameraOptions>(&app);
         assert!(options.ignore_stand_state);
+        apply(&mut app, "cameraSurfaceFinalPitch", "12");
+        apply(&mut app, "cameraSubmergeFinalPitch", "-8");
+        let options = res::<crate::player::camera_dynamics::CameraOptions>(&app);
+        assert_eq!(options.surface_final_pitch, 12.0);
+        assert_eq!(options.submerge_final_pitch, -8.0);
         // The distance axis's speed reaches the zoom (`0x5113d9`).
         apply(&mut app, "cameraDistanceMoveSpeed", "20");
         assert_eq!(res::<ZoomLimit>(&app).move_speed, 20.0);
