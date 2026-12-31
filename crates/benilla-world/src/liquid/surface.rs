@@ -256,6 +256,15 @@ pub(crate) fn spawn_wmo_liquids<'a>(
     };
     let path = LiquidPath::wmo(interior);
     for lq in liquids {
+        // Every cell drawn by a neighbour: the group's own liquid for the query, and nothing else.
+        if lq.indices.is_empty() {
+            entities.push(
+                commands
+                    .spawn(wet_footprint(lq, &transform, LiquidSource::WmoGroup(pool)))
+                    .id(),
+            );
+            continue;
+        }
         // The one path that can scroll, decided by the nibble, not the kind (`scrolls`).
         let scroll = scrolls(lq.sound_nibble);
         // The interior arm's body colour via the pool's MLIQ `materialId`; none when fullbright.
@@ -507,6 +516,7 @@ mod tests {
         LiquidMesh {
             grid: [2, 2],
             wet: vec![true],
+            drawn: vec![true],
             shared: vec![false],
             positions: vec![
                 [x, y, z],

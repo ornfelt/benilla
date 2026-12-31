@@ -2,11 +2,12 @@
 //! world WoW space ([`WaterChunkInfo`]), and swimming, wading, foam, the ambient loops and the
 //! camera's submersion verdict ask it through [`liquid_at`] and its siblings.
 
+use bevy::math::Affine3A;
 use bevy::prelude::*;
 
 use crate::view::WorldCamera;
 use crate::wmo_portal::{
-    CameraInteriorClaim, PlayerWmoRoom, UnitWmoRoom, WmoPortalInstance, WmoRoom,
+    CameraInteriorClaim, PlayerAreaRoom, UnitWmoRoom, WmoPortalInstance, WmoRoom,
 };
 use benilla_assets::coords::{bevy_to_wow, wow_to_bevy};
 use benilla_formats::{LiquidKind, LiquidMesh};
@@ -35,8 +36,10 @@ pub fn camera_claim(claim: &CameraInteriorClaim, placements: &RoomPlacements) ->
     }
 }
 
-/// The player's claim, from `wmo_portal`'s per-frame interior down-ray.
-pub fn player_claim(room: &PlayerWmoRoom, placements: &RoomPlacements) -> LiquidClaim {
+/// The player's claim: the group its own entity's faces-only down-ray names, which the liquid sample
+/// `0x69dc30` reads back (`0x69d4f0`). The camera's ray would take the group over a portal at the
+/// waterline.
+pub fn player_claim(room: &PlayerAreaRoom, placements: &RoomPlacements) -> LiquidClaim {
     match room.0 {
         Some(room) => LiquidClaim::Inside {
             room,
@@ -66,10 +69,7 @@ pub fn unit_claim(room: Option<&UnitWmoRoom>, placements: &RoomPlacements) -> Li
 pub struct Underwater(pub(crate) benilla_formats::Submersion);
 
 /// Where a surface came from and, for WMO liquid, whose room it is: the scope key for
-/// [`liquid_at`]. The reference's terrain query `0x69b6d0` tries the map-object leg `0x69b520`
-/// first, which moves the point into each map-object's own space before sampling MLIQ, then the
-/// ADT; the camera probe `0x6809c0` samples the current group's MLIQ (`0x6b9f10`) when
-/// `[0xc7b748]` names a containing map-object, else the ADT query (`0x6723d0` → `0x69b6d0`).
+/// [`liquid_at`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum LiquidSource {
     /// An ADT map-chunk surface (MCLQ).
@@ -78,19 +78,34 @@ pub enum LiquidSource {
     WmoGroup(WmoPool),
 }
 
-/// A WMO pool's scope: `owner` bounds its footprint to one placement, `floor` to one storey.
+/// A WMO pool's scope: the group that owns it, and where the outdoors reads it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct WmoPool {
     /// The room this pool belongs to; `None` for a placement that spawned no `WmoPortalInstance`
     /// (no portals, no `WMOAreaTable` identity), which no interior claim can then reach.
     pub(crate) owner: Option<WmoRoom>,
-    /// World WoW Z of the owning group's bounding-box floor: the pool claims no subject below it.
-    /// The reference's per-group box test (`0x6a4e00`) never picks an interior group: it skips
-    /// every group whose flags match its mask, and its one caller passes `0x2000`, the interior
-    /// flag (`0x69b570` → `0x69b575`). This floor bounds interior and exterior pools alike, in Z
-    /// only, since wet cells reach up to 25 yd outside their group's box in XY (Ahn'Qiraj,
-    /// Stratholme). `NEG_INFINITY` for unknown bounds, so a missing box fails open.
+    /// The group's box, for a group the outdoor query asks (MOGI flag `0x2000` clear); `None` for
+    /// an indoor group, which answers only a subject in it.
+    outdoors: Option<GroupBox>,
+    /// World WoW Z of the owning group's box floor, below which the pool claims no subject whose
+    /// room is not known yet ([`LiquidClaim::Unknown`]). `NEG_INFINITY` for unknown bounds.
     pub(crate) floor: f32,
+}
+
+/// A placed group's `MOGI` box, tested in the building's own space.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct GroupBox {
+    local_from_world: Affine3A,
+    min: [f32; 3],
+    max: [f32; 3],
+}
+
+impl GroupBox {
+    /// Strictly inside on all three axes (`0x6a4e39`-`0x6a4e79`).
+    fn holds(&self, wow: [f32; 3]) -> bool {
+        let p = bevy_to_wow(self.local_from_world.transform_point3(wow_to_bevy(wow)));
+        (0..3).all(|i| p[i] > self.min[i] && p[i] < self.max[i])
+    }
 }
 
 impl WmoPool {
@@ -104,6 +119,7 @@ impl WmoPool {
         let Some(g) = bounds else {
             return Self {
                 owner,
+                outdoors: None,
                 floor: f32::NEG_INFINITY,
             };
         };
@@ -116,17 +132,27 @@ impl WmoPool {
                 }
             }
         }
-        Self { owner, floor }
+        let outdoors = (!g.indoor).then(|| GroupBox {
+            local_from_world: transform.compute_affine().inverse(),
+            min: g.bbox_min,
+            max: g.bbox_max,
+        });
+        Self {
+            owner,
+            outdoors,
+            floor,
+        }
     }
 }
 
-/// Whose liquid answers for a subject: the player's room ([`PlayerWmoRoom`]), the camera eye's
+/// Whose liquid answers for a subject: the player's room ([`PlayerAreaRoom`]), the camera eye's
 /// ([`CameraInteriorClaim`], the reference's `[0xc7b748]`) or a remote unit's own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LiquidClaim {
-    /// In the open world: only the ADT's MCLQ answers.
+    /// In the open world, an exterior group's floor included: the exterior groups' MLIQ answers
+    /// first, then the ADT's MCLQ (`0x69b6d0`).
     Outdoors,
-    /// Inside this placed building: only that placement's MLIQ answers.
+    /// In this group of this placed building: only that group's MLIQ answers.
     Inside {
         room: WmoRoom,
         /// The room's whole-group submersion override: its MOGP `groupLiquid` when not the `0xf`
@@ -175,6 +201,8 @@ struct LiquidGrid {
     positions: Vec<[f32; 3]>,
     /// Per-cell liquid coverage, row-major over `(cols−1) × (rows−1)`.
     wet: Vec<bool>,
+    /// The wet cells this surface draws ([`LiquidMesh::drawn`]).
+    drawn: Vec<bool>,
     /// Grid vertex `(0, 0)`, XY.
     origin: [f32; 2],
     /// World XY step per `+1` in `i` / in `j`, over the full span (`(last − first)/n`): one
@@ -246,6 +274,12 @@ impl WaterChunkInfo {
         self.grid.fallback_z
     }
 
+    /// A building's pool the outdoors reads.
+    #[cfg(test)]
+    pub(super) fn exterior_pool(&self) -> bool {
+        matches!(self.source, LiquidSource::WmoGroup(p) if p.outdoors.is_some())
+    }
+
     /// A footprint from a world-space grid of `cols × rows` positions and one wet flag per cell;
     /// bounds and fallback height come from the wet cells' corners only.
     pub fn new(
@@ -274,6 +308,7 @@ impl WaterChunkInfo {
                     rows: 0,
                     positions: Vec::new(),
                     wet: Vec::new(),
+                    drawn: Vec::new(),
                     origin: [0.0; 2],
                     u: [0.0; 2],
                     v: [0.0; 2],
@@ -318,6 +353,7 @@ impl WaterChunkInfo {
                 cols,
                 rows,
                 positions,
+                drawn: wet.clone(),
                 wet,
                 origin,
                 u,
@@ -329,12 +365,16 @@ impl WaterChunkInfo {
     }
 
     /// The surface height (WoW Z) at a WoW-space XY, `None` where dry: the one wet-or-dry question,
-    /// answered by the containing cell's bilinear, never by the grid's highest vertex.
+    /// answered by the containing cell's bilinear, never by the grid's highest vertex. An ocean
+    /// chunk's is 0 whatever its vertices say (`0x6b758c`, `0x69ba3e`).
     pub(crate) fn surface_z_at(&self, x: f32, y: f32) -> Option<f32> {
         if !self.contains(x, y) {
             return None; // the bounding box is the cheap reject
         }
         match self.grid.wet_cell_at(x, y) {
+            Some(_) if self.source == LiquidSource::AdtChunk && self.kind == LiquidKind::Ocean => {
+                Some(0.0)
+            }
             Some((i, j, fx, fy)) => Some(self.grid.height_in_cell(i, j, fx, fy)),
             // A grid that cannot be inverted answers its whole box at the highest wet vertex: a
             // wrong "dry" drops a player through a lake.
@@ -355,18 +395,43 @@ impl WaterChunkInfo {
             .then_some([[self.min_x, self.min_y], [self.max_x, self.max_y]])
     }
 
-    /// Does this surface answer for a subject holding `claim` at WoW height `z`? The pool floor
-    /// ([`WmoPool::floor`]) holds under every claim, `Unknown` included.
-    fn answers(&self, claim: LiquidClaim, z: f32) -> bool {
+    /// Does this surface answer for a subject holding `claim` at `wow`?
+    fn answers(&self, claim: LiquidClaim, wow: [f32; 3]) -> bool {
         match (claim, self.source) {
-            (_, LiquidSource::WmoGroup(pool)) if z < pool.floor => false,
-            (LiquidClaim::Unknown, _) => true,
-            (LiquidClaim::Outdoors, LiquidSource::AdtChunk) => true,
-            (LiquidClaim::Outdoors, LiquidSource::WmoGroup(_)) => false,
+            (LiquidClaim::Unknown, LiquidSource::WmoGroup(pool)) => wow[2] >= pool.floor,
+            (LiquidClaim::Unknown | LiquidClaim::Outdoors, LiquidSource::AdtChunk) => true,
+            (LiquidClaim::Outdoors, LiquidSource::WmoGroup(pool)) => {
+                pool.outdoors.is_some_and(|b| b.holds(wow))
+            }
             (LiquidClaim::Inside { .. }, LiquidSource::AdtChunk) => false,
             (LiquidClaim::Inside { room, .. }, LiquidSource::WmoGroup(pool)) => {
-                pool.owner.is_some_and(|o| o.instance == room.instance)
+                pool.owner == Some(room)
             }
+        }
+    }
+
+    /// Is a point at WoW height `z` in this liquid, its surface here at `surface_z`? Strict
+    /// compares with a 0.01 yd margin, which a building's magma and slime go without (`0x6ba109`)
+    /// and an ocean tile in a building never passes (`0x6ba153`).
+    fn holds(&self, z: f32, surface_z: f32) -> bool {
+        match (self.source, self.kind) {
+            (LiquidSource::WmoGroup(_), LiquidKind::Ocean) => false,
+            (LiquidSource::WmoGroup(_), LiquidKind::Magma | LiquidKind::Slime) => z < surface_z,
+            _ => z < surface_z + SUBMERSION_EPS,
+        }
+    }
+
+    /// Where the reference asks this surface: a building's groups in index order, then an MCNK's
+    /// layers in header-bit order (`0x4 << k`: river, ocean, magma, slime; `0x69b7c6`).
+    fn asked(&self) -> (u8, u16) {
+        match self.source {
+            LiquidSource::WmoGroup(pool) => (0, pool.owner.map_or(0, |o| o.group)),
+            LiquidSource::AdtChunk => match self.kind {
+                LiquidKind::Still | LiquidKind::Rapids => (1, 0),
+                LiquidKind::Ocean => (1, 1),
+                LiquidKind::Magma => (1, 2),
+                LiquidKind::Slime => (1, 3),
+            },
         }
     }
 
@@ -383,13 +448,14 @@ impl WaterChunkInfo {
         hi_x >= self.min_x && lo_x <= self.max_x && hi_y >= self.min_y && lo_y <= self.max_y
     }
 
-    /// Call `f` with every wet cell's four world WoW corners `[tl, tr, bl, br]`, for the foam clip.
-    pub(crate) fn for_each_wet_cell(&self, mut f: impl FnMut([[f32; 3]; 4])) {
+    /// Call `f` with every drawn cell's four world WoW corners `[tl, tr, bl, br]`, for the foam
+    /// clip.
+    pub(crate) fn for_each_drawn_cell(&self, mut f: impl FnMut([[f32; 3]; 4])) {
         let g = &self.grid;
         let Some(cells_x) = g.cols.checked_sub(1) else {
             return;
         };
-        for cell in (0..g.wet.len()).filter(|&c| g.wet[c]) {
+        for cell in (0..g.drawn.len()).filter(|&c| g.drawn[c]) {
             let (i, j) = (cell % cells_x, cell / cells_x);
             let p = |di: usize, dj: usize| g.positions[(j + dj) * g.cols + i + di];
             f([p(0, 0), p(1, 0), p(0, 1), p(1, 1)]);
@@ -423,13 +489,15 @@ pub(super) fn wet_footprint(
         .iter()
         .map(|&p| world_wow(transform, p))
         .collect();
-    WaterChunkInfo::new(
+    let mut info = WaterChunkInfo::new(
         source,
         lq.kind,
         [lq.grid[0] as usize, lq.grid[1] as usize],
         positions,
         lq.wet.clone(),
-    )
+    );
+    info.grid.drawn.clone_from(&lq.drawn);
+    info
 }
 
 fn world_wow(transform: &Transform, local: [f32; 3]) -> [f32; 3] {
@@ -447,12 +515,11 @@ pub struct LiquidHit {
     pub kind: LiquidKind,
 }
 
-/// The liquid over a WoW-space position under `claim`: the shared query of swimming, submersion,
-/// wading and the enter-water sounds. `Inside` reads only that placement's MLIQ and `Outdoors`
-/// only MCLQ. The reference's terrain query `0x69b6d0` reads the map-object leg first (`0x69b6ec`
-/// → `0x69b520` → `0x6a4e00`, exterior groups only), then the ADT, so an outdoor subject in an
-/// exterior group's pool reads that pool, which `Outdoors` here never does. Where surfaces stack,
-/// the lowest at this XY wins, the one a subject between them is in.
+/// The liquid a WoW-space position under `claim` is in: the shared query of swimming, submersion,
+/// wading and the enter-water sounds; `None` above every surface. Indoors it is the subject's own
+/// group's and no other's (`0x69dc30`, the camera's `0x680a74`). Outdoors `0x69b6d0` asks the
+/// exterior groups whose box holds the point, then the ADT's layers in order, and the first liquid
+/// the point is in answers. An unknown room takes the lowest surface over the point.
 pub fn liquid_at<'a>(
     liquids: impl Iterator<Item = &'a WaterChunkInfo>,
     wow: [f32; 3],
@@ -471,14 +538,35 @@ pub fn liquid_at<'a>(
         });
     }
     liquids
-        .filter(|w| w.answers(claim, wow[2]))
+        .filter(|w| w.answers(claim, wow))
         .filter_map(|w| {
-            w.surface_z_at(wow[0], wow[1]).map(|surface_z| LiquidHit {
-                surface_z,
-                kind: w.kind,
-            })
+            let surface_z = w.surface_z_at(wow[0], wow[1])?;
+            let kind = w.kind;
+            w.holds(wow[2], surface_z)
+                .then_some((w.asked(), LiquidHit { surface_z, kind }))
         })
-        .min_by(|a, b| a.surface_z.total_cmp(&b.surface_z))
+        .min_by(|(a, x), (b, y)| match claim {
+            LiquidClaim::Unknown => x.surface_z.total_cmp(&y.surface_z),
+            _ => a.cmp(b),
+        })
+        .map(|(_, hit)| hit)
+}
+
+/// The water surface a water-walking body at `wow` stands on: the highest at or below it, whichever
+/// room owns it, else the one it is in. The reference lists the surfaces as collision facets, of
+/// the water and ocean types alone (`0x63162e`, class bits `0x30000`).
+pub fn water_floor_at<'a>(
+    liquids: impl Iterator<Item = &'a WaterChunkInfo> + Clone,
+    wow: [f32; 3],
+    claim: LiquidClaim,
+) -> Option<f32> {
+    liquids
+        .clone()
+        .filter(|w| !w.kind.is_fullbright())
+        .filter_map(|w| w.surface_z_at(wow[0], wow[1]))
+        .filter(|z| *z <= wow[2])
+        .max_by(f32::total_cmp)
+        .or_else(|| water_surface_at(liquids, wow, claim))
 }
 
 /// Every loaded footprint containing this WoW XY, one line each: the `/liquid` chat instrument.
@@ -533,7 +621,7 @@ pub fn describe_at<'a>(
                 z.unwrap_or(hi),
                 format!(
                     "{owner} {} {:?} {here}  grid z [{lo:.2}..{hi:.2}]  xy [{:.0}..{:.0}, {:.0}..{:.0}]",
-                    if w.answers(claim, wow[2]) {
+                    if w.answers(claim, wow) {
                         "◀ YOURS"
                     } else {
                         "· other room"
@@ -560,24 +648,26 @@ pub fn surfaces_at<'a>(
     claim: LiquidClaim,
 ) -> impl Iterator<Item = f32> + 'a {
     liquids
-        .filter(move |w| w.answers(claim, wow[2]))
+        .filter(move |w| w.answers(claim, wow))
         .filter_map(move |w| w.surface_z_at(wow[0], wow[1]))
 }
 
-/// [`liquid_at`] over the water kinds only, for the wade splash, footstep depth and spline depth;
+/// [`liquid_at`] when the liquid is water, for the wade splash, footstep depth and spline depth;
 /// swimming and the submerged atmosphere take every kind.
 pub fn water_surface_at<'a>(
     water: impl Iterator<Item = &'a WaterChunkInfo>,
     wow: [f32; 3],
     claim: LiquidClaim,
 ) -> Option<f32> {
-    liquid_at(water.filter(|w| !w.kind.is_fullbright()), wow, claim).map(|h| h.surface_z)
+    liquid_at(water, wow, claim)
+        .filter(|h| !h.kind.is_fullbright())
+        .map(|h| h.surface_z)
 }
 
 // No wade constant: wading is the complement of swimming (`player::swim_enter_depth`).
 
-/// The eye's accept margin on the water kinds, `z < surface + 0.01` strict (`0x69b6d0`, compared
-/// at `0x69ba23` against the f32 `0x3c23d70a` at `0x8029d0`); the WMO magma/slime compare has none.
+/// The accept margin, `z < surface + 0.01` strict (`0x69ba23`, `0x6ba085`; the f32 `0x3c23d70a` at
+/// `0x8029d0`).
 const SUBMERSION_EPS: f32 = 0.01;
 
 /// The submerged atmosphere a liquid kind selects.
@@ -602,28 +692,14 @@ pub(super) fn submersion_at<'a>(
     submersion_claim_at(liquids, wow, claim).map_or_else(Default::default, |(s, _)| s)
 }
 
-/// The liquid a WoW position is submerged in and that surface's height, one pass for both, as the
-/// reference's probe writes the pair (`0x680a87`/`0x680ab0`). Every admitted kind counts; the
-/// position must be under a wet cell's bilinear surface, as `0x69b6d0` samples its 9×9 grid, and
-/// where surfaces stack the lowest one over the position wins.
+/// The submersion a WoW position is in and its surface's height, as the reference's probe writes the
+/// pair (`0x680a87`/`0x680ab0`): [`liquid_at`]'s answer, a flooded room's included.
 pub(super) fn submersion_claim_at<'a>(
     liquids: impl Iterator<Item = &'a WaterChunkInfo>,
     wow: [f32; 3],
     claim: LiquidClaim,
 ) -> Option<(benilla_formats::Submersion, f32)> {
-    liquids
-        .filter(|w| w.answers(claim, wow[2]))
-        .filter_map(|w| {
-            let z = w.surface_z_at(wow[0], wow[1])?;
-            let eps = if w.kind.is_fullbright() {
-                0.0
-            } else {
-                SUBMERSION_EPS
-            };
-            (wow[2] < z + eps).then_some((z, submersion_of(w.kind)))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(z, s)| (s, z))
+    liquid_at(liquids, wow, claim).map(|h| (submersion_of(h.kind), h.surface_z))
 }
 
 /// The camera eye's liquid state as one system parameter: the verdict and its two scalars, written
@@ -728,7 +804,7 @@ pub(super) fn detect_submersion(
                                 Some(o) => format!("g{}", o.group),
                                 None => "adt".into(),
                             },
-                            if w.answers(claim, probe_z) {
+                            if w.answers(claim, [eye[0], eye[1], probe_z]) {
                                 ""
                             } else {
                                 " (not yours)"
@@ -783,6 +859,7 @@ mod tests {
         LiquidMesh {
             grid: [2, 2],
             wet: vec![true],
+            drawn: vec![true],
             shared: vec![false],
             positions: vec![
                 [0.0, 0.0, z],
@@ -842,14 +919,33 @@ mod tests {
                 instance: placement(owner),
                 group: 0,
             }),
+            outdoors: None,
             floor,
         }
+    }
+
+    /// [`wmo_info`]'s pool, in group `group`.
+    fn group_pool(owner: u32, group: u16, kind: LiquidKind, z: f32) -> WaterChunkInfo {
+        let mut pool = wmo_pool(owner, f32::NEG_INFINITY);
+        pool.owner = Some(WmoRoom {
+            instance: placement(owner),
+            group,
+        });
+        flat_info(LiquidSource::WmoGroup(pool), kind, z)
+    }
+
+    fn in_group(owner: u32, group: u16) -> LiquidClaim {
+        LiquidClaim::inside(WmoRoom {
+            instance: placement(owner),
+            group,
+        })
     }
 
     /// An unowned, unfloored pool: a portal-less placement's.
     fn orphan_pool() -> WmoPool {
         WmoPool {
             owner: None,
+            outdoors: None,
             floor: f32::NEG_INFINITY,
         }
     }
@@ -897,14 +993,14 @@ mod tests {
     #[test]
     fn the_override_outranks_a_sibling_pool_rather_than_losing_the_min() {
         let sibling = wet_footprint(
-            &flat_quad(-100.0),
+            &flat_quad(-10.0),
             &Transform::IDENTITY,
             LiquidSource::WmoGroup(wmo_pool(1, f32::NEG_INFINITY)),
         );
         let feet = [5.0, 5.0, -50.0];
 
         let plain = liquid_at(std::iter::once(&sibling), feet, inside(1)).expect("the pool");
-        assert_eq!(plain.surface_z, -100.0);
+        assert_eq!(plain.surface_z, -10.0);
 
         let flooded = liquid_at(
             std::iter::once(&sibling),
@@ -1063,40 +1159,128 @@ mod tests {
         );
     }
 
-    /// A pool in another storey of the same placement never claims the room below, and the floor
-    /// never costs a room its own pool.
+    /// A subject reads its own group's pool and no other of the building's, over it or under it,
+    /// wet at its own position or not (`0x69dcab`).
     #[test]
-    fn a_pool_upstairs_does_not_claim_the_room_below() {
+    fn only_the_subjects_own_group_answers() {
         // Undercity's shape, in miniature: one placement, two rooms stacked 115 yd apart.
-        let upstairs = flat_info(
-            LiquidSource::WmoGroup(wmo_pool(1, 48.0)), // the upper channels' room floor
-            LiquidKind::Slime,
-            51.98,
-        );
-        let downstairs = flat_info(
-            LiquidSource::WmoGroup(wmo_pool(1, -70.0)), // the Rogues'-Quarter-level room
-            LiquidKind::Slime,
-            -64.48,
-        );
+        let upstairs = group_pool(1, 7, LiquidKind::Slime, 51.98);
+        let downstairs = group_pool(1, 182, LiquidKind::Slime, -64.48);
         let all = [&upstairs, &downstairs];
+        let at = |z, group| liquid_at(all.into_iter(), [5.0, 5.0, z], in_group(1, group));
 
-        // The eye in the lower room, above its own slime: the upstairs pool is no candidate at all.
-        assert!(
-            !upstairs.answers(inside(1), -63.59),
-            "a pool 115 yd overhead, in another storey of the same building, must not submerge you"
-        );
-        assert!(
-            downstairs.answers(inside(1), -63.59),
-            "…while the eye's OWN room's pool stays a candidate (it is simply below the eye)"
-        );
-        // Down in the lower room's own slime, its pool still answers.
+        assert_eq!(at(-66.0, 182).unwrap().surface_z, -64.48);
+        assert_eq!(at(50.0, 7).unwrap().surface_z, 51.98);
+        assert!(at(-63.59, 182).is_none(), "over its own room's slime");
+        assert!(at(-66.0, 96).is_none(), "a dry room between them");
+    }
+
+    /// An exterior group's pool answers an outdoor subject strictly inside the group's box, ahead
+    /// of the ADT's water; an indoor group's never does.
+    #[test]
+    fn an_exterior_groups_pool_answers_outdoors_inside_its_box() {
+        let placed = Transform::from_translation(Vec3::new(0.0, 100.0, 0.0));
+        let pool = |indoor| {
+            let bounds = benilla_formats::WmoGroupInfo {
+                interior: indoor,
+                show_skybox: false,
+                indoor,
+                bbox_min: [0.0, 0.0, 0.0],
+                bbox_max: [10.0, 10.0, 4.0],
+            };
+            let scope = WmoPool::new(None, &placed, Some(&bounds));
+            flat_info(LiquidSource::WmoGroup(scope), LiquidKind::Still, 103.0)
+        };
+        let lake = flat_info(LiquidSource::AdtChunk, LiquidKind::Still, 102.0);
+        let (fountain, cellar) = (pool(false), pool(true));
+        let outside = |w: &WaterChunkInfo, z| {
+            liquid_at([&lake, w].into_iter(), [5.0, 5.0, z], LiquidClaim::Outdoors)
+                .map(|h| h.surface_z)
+        };
+        assert_eq!(outside(&fountain, 101.0), Some(103.0), "before the lake");
+        assert_eq!(outside(&fountain, 100.0), Some(102.0), "on the box floor");
+        assert_eq!(outside(&fountain, 103.5), None, "over both");
+        assert_eq!(outside(&cellar, 101.0), Some(102.0));
+    }
+
+    /// An MCNK's layers answer in header-bit order, the first whose surface is over the point:
+    /// Kalimdor tile 26_54, a sheet at −23.47 under the open sea.
+    #[test]
+    fn stacked_layers_answer_the_first_over_the_point() {
+        let sheet = flat_info(LiquidSource::AdtChunk, LiquidKind::Still, -23.47);
+        let sea = flat_info(LiquidSource::AdtChunk, LiquidKind::Ocean, 0.0);
+        for order in [[&sheet, &sea], [&sea, &sheet]] {
+            let at = |z| liquid_at(order.into_iter(), [5.0, 5.0, z], LiquidClaim::Outdoors);
+            assert_eq!(at(-1.0).unwrap().surface_z, 0.0);
+            assert_eq!(at(-23.465).unwrap().surface_z, -23.47, "in the margin");
+            assert_eq!(at(-30.0).unwrap().surface_z, -23.47);
+            assert_eq!(at(0.005).unwrap().kind, LiquidKind::Ocean);
+            assert!(at(0.02).is_none());
+        }
+        // Under both, the river's layer comes first even when it is the higher.
+        let river = flat_info(LiquidSource::AdtChunk, LiquidKind::Still, 5.0);
+        for order in [[&river, &sea], [&sea, &river]] {
+            let hit = liquid_at(order.into_iter(), [5.0, 5.0, -1.0], LiquidClaim::Outdoors);
+            assert_eq!(hit.unwrap().surface_z, 5.0);
+        }
+    }
+
+    /// An ocean tile's surface is 0, whatever an edited map wrote in its vertices.
+    #[test]
+    fn an_ocean_tile_answers_zero_not_its_vertices() {
+        let sea = flat_info(LiquidSource::AdtChunk, LiquidKind::Ocean, 12.0);
+        let at = |z| liquid_at([&sea].into_iter(), [5.0, 5.0, z], LiquidClaim::Outdoors);
+        assert_eq!(at(-3.0).unwrap().surface_z, 0.0);
+        assert!(at(5.0).is_none());
+    }
+
+    /// A building's lava and slime have no margin, and its water has (`0x6ba085`, `0x6ba109`).
+    #[test]
+    fn the_margin_is_waters_alone_in_a_building() {
+        let at = |kind| {
+            let pool = wmo_info(1, kind, 6.0);
+            liquid_at([&pool].into_iter(), [5.0, 5.0, 6.005], inside(1)).is_some()
+        };
+        assert!(at(LiquidKind::Still));
+        assert!(!at(LiquidKind::Magma) && !at(LiquidKind::Slime));
+    }
+
+    /// A cell left for a neighbour to draw is still this group's water, and grows no second foam.
+    #[test]
+    fn a_shared_cell_is_wet_in_both_groups_and_drawn_by_one() {
+        let mut quad = flat_quad(5.0);
+        quad.retain_drawn(|_| false);
+        assert!(quad.indices.is_empty());
+        let pool = wmo_pool(1, f32::NEG_INFINITY);
+        let info = wet_footprint(&quad, &Transform::IDENTITY, LiquidSource::WmoGroup(pool));
+        assert!(liquid_at([&info].into_iter(), [5.0, 5.0, 0.0], inside(1)).is_some());
+        info.for_each_drawn_cell(|_| panic!("a neighbour draws it"));
+    }
+
+    /// The camera eye in a flooded room is submerged at any height (`0x680a74` → `0x6b9f10`).
+    #[test]
+    fn the_eye_is_submerged_in_a_flooded_room() {
+        let claim = inside_flooded(1, LiquidKind::Still);
         assert_eq!(
-            liquid_at(all.into_iter(), [5.0, 5.0, -66.0], inside(1))
-                .unwrap()
-                .surface_z,
-            -64.48
+            submersion_at(std::iter::empty(), [0.0, 0.0, 900.0], claim),
+            benilla_formats::Submersion::Water
         );
-        assert!(upstairs.answers(inside(1), 50.0));
+    }
+
+    /// A water walker stands on the nearest water below it, or on the surface it is under, and
+    /// never on lava.
+    #[test]
+    fn a_water_walker_stands_on_the_water_below_it() {
+        let lake = flat_info(LiquidSource::AdtChunk, LiquidKind::Still, 5.0);
+        let deeper = flat_info(LiquidSource::AdtChunk, LiquidKind::Still, -20.0);
+        let lava = flat_info(LiquidSource::AdtChunk, LiquidKind::Magma, 8.0);
+        let on = |z| {
+            let all = [&deeper, &lava, &lake];
+            water_floor_at(all.into_iter(), [5.0, 5.0, z], LiquidClaim::Outdoors)
+        };
+        assert_eq!(on(30.0), Some(5.0), "falling toward it");
+        assert_eq!(on(5.0), Some(5.0));
+        assert_eq!(on(-21.0), Some(-20.0), "under a surface");
     }
 
     /// The floor belongs to the pool, not the claim, so it holds for an `Unknown` claim too.
@@ -1143,6 +1327,7 @@ mod tests {
         let bounds = benilla_formats::WmoGroupInfo {
             interior: true,
             show_skybox: false,
+            indoor: true,
             bbox_min: [-10.0, -10.0, 0.0],
             bbox_max: [10.0, 10.0, 4.0],
         };
@@ -1197,17 +1382,6 @@ mod tests {
             liquid_at([&tirisfal].into_iter(), eye, inside(1)).is_none(),
             "inside a building, the ADT water overhead is not the eye's liquid"
         );
-    }
-
-    /// Stacked surfaces resolve to the lowest, in any iteration order.
-    #[test]
-    fn stacked_surfaces_take_the_lowest() {
-        let upper = wmo_info(1, LiquidKind::Still, 40.0);
-        let lower = wmo_info(1, LiquidKind::Still, 4.0);
-        for order in [[&upper, &lower], [&lower, &upper]] {
-            let hit = liquid_at(order.into_iter(), [5.0, 5.0, 0.0], inside(1)).unwrap();
-            assert_eq!(hit.surface_z, 4.0);
-        }
     }
 
     /// Lava and slime are swimmable but never water to the wade splash and depth consumers.
@@ -1281,7 +1455,7 @@ mod tests {
         );
         assert_eq!(info.surface_z_at(0.0, 0.0), None);
         let mut cells = 0;
-        info.for_each_wet_cell(|_| cells += 1);
+        info.for_each_drawn_cell(|_| cells += 1);
         assert_eq!(cells, 0, "nothing to walk, and no panic walking it");
         assert!(
             describe_at([&info].into_iter(), [0.0, 0.0, 0.0], LiquidClaim::Outdoors).is_empty(),

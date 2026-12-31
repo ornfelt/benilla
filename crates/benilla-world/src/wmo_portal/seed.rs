@@ -313,6 +313,8 @@ pub(crate) struct DownRayClaim {
     pub(crate) depth: f32,
     /// The winning group carries a flag in the caller's `outdoor_mask`.
     pub(crate) outdoor: bool,
+    /// The cast that found it went up, so the face lies over the probe.
+    pub(crate) up: bool,
 }
 
 /// `area_down_ray` without the outdoor collapse: the light chain tells an outdoor-class face (a
@@ -431,6 +433,7 @@ fn ray_claim(
         group: in_group,
         depth,
         outdoor,
+        up,
     })
 }
 

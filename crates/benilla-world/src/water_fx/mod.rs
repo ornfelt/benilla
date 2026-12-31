@@ -217,7 +217,7 @@ fn build_patch(
         if host.is_none() && info.contains(center[0], center[1]) {
             host = Some(*entity);
         }
-        info.for_each_wet_cell(|[tl, tr, bl, br]| {
+        info.for_each_drawn_cell(|[tl, tr, bl, br]| {
             let x = [tl[0], tr[0], bl[0], br[0]];
             let y = [tl[1], tr[1], bl[1], br[1]];
             let (cx0, cx1) = (

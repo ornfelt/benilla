@@ -74,6 +74,10 @@ pub struct LiquidMesh {
     /// Per-cell coverage over `(cols−1)·(rows−1)`: the nibble says liquid and, for MCLQ, the
     /// corners are real. The containment truth, since the grid's bounds span dry cells.
     pub wet: Vec<bool>,
+    /// The wet cells this mesh draws: all of them, less those [`Self::retain_drawn`] leaves to a
+    /// neighbour. A dropped cell stays in [`Self::wet`], since the liquid query reads a subject's
+    /// own group alone (`0x6b9f10`).
+    pub drawn: Vec<bool>,
     /// Per cell, the MLIQ tile flag's `0x80`: another group claims the cell too. The reference
     /// draws it only for the group winning a per-frame 2-colouring of the portal graph, so the
     /// translucent overlap draws once; applied in `benilla_assets::wmo`, `false` on the ADT path.
@@ -89,7 +93,7 @@ pub struct LiquidMesh {
     /// for both the body colour and the opacity ramp (`colorTex.a = 127 + 2·row`). 0 on ADT magma,
     /// whose union bytes are texture coords and whose vert-fill (`0x68d890`) reads no ramp.
     pub depths: Vec<f32>,
-    /// Triangle indices, 6 per wet cell in row-major order, derived from [`Self::wet`].
+    /// Triangle indices, 6 per wet cell in row-major order, derived from [`Self::drawn`].
     pub indices: Vec<u32>,
     /// The sound nibble, class `& 3` and FluidSpeed `& 0xc`: the majority wet cell's (ADT) or the
     /// `0x6ba970` one (WMO), keyed through `SoundWaterType.dbc` (`0x462a40`). Kept beside `kind`,
@@ -231,6 +235,7 @@ pub(crate) fn build_liquid_mesh(mclq: &MclqChunk, position: [f32; 3]) -> Option<
     Some(LiquidMesh {
         grid: [GRID as u32, GRID as u32],
         shared: vec![false; wet.len()],
+        drawn: wet.clone(),
         wet,
         positions,
         uvs,
@@ -243,15 +248,16 @@ pub(crate) fn build_liquid_mesh(mclq: &MclqChunk, position: [f32; 3]) -> Option<
 }
 
 impl LiquidMesh {
-    /// Drop the cells `keep` rejects (indexed like [`Self::wet`]) and rebuild [`Self::indices`];
-    /// the vertex grid stays whole. Applies [`Self::shared`] once the model has every group.
-    pub fn retain_cells(&mut self, keep: impl Fn(usize) -> bool) {
+    /// Stop drawing the cells `keep` rejects (indexed like [`Self::wet`]) and rebuild
+    /// [`Self::indices`]; the vertex grid and the wet cells stay whole. Applies [`Self::shared`]
+    /// once the model has every group.
+    pub fn retain_drawn(&mut self, keep: impl Fn(usize) -> bool) {
         let (cols, rows) = (self.grid[0] as usize, self.grid[1] as usize);
         let (xt, yt) = (cols.saturating_sub(1), rows.saturating_sub(1));
         let mut dropped = false;
-        for c in 0..self.wet.len() {
-            if self.wet[c] && !keep(c) {
-                self.wet[c] = false;
+        for c in 0..self.drawn.len() {
+            if self.drawn[c] && !keep(c) {
+                self.drawn[c] = false;
                 dropped = true;
             }
         }
@@ -261,7 +267,7 @@ impl LiquidMesh {
         self.indices.clear();
         for ty in 0..yt {
             for tx in 0..xt {
-                if !self.wet[ty * xt + tx] {
+                if !self.drawn[ty * xt + tx] {
                     continue;
                 }
                 let tl = (ty * cols + tx) as u32;
@@ -453,15 +459,10 @@ mod tests {
                 river > sea + 1.0,
                 "the stream ({river}) sits above sea level ({sea})"
             );
-            // `benilla_world`'s `liquid_at` takes the lowest of stacked surfaces, so a cell wet in
-            // both would read the stream as dry; the blocks are authored disjoint. Only Kalimdor
-            // tile 26_54 has overlapping blocks, a sheet at −23.47 under open sea.
+            // The blocks are authored disjoint. Only Kalimdor tile 26_54 has overlapping ones, a
+            // sheet at −23.47 under open sea.
             for (cell, (&r, &o)) in built[0].wet.iter().zip(&built[1].wet).enumerate() {
-                assert!(
-                    !(r && o),
-                    "cell {cell} is wet in BOTH blocks — the stacked-surface case liquid_at \
-                     resolves lowest-wins, which would read this stream as dry"
-                );
+                assert!(!(r && o), "cell {cell} is wet in both blocks");
             }
         }
     }

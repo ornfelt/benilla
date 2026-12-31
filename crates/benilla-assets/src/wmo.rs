@@ -652,10 +652,8 @@ fn resolve_shared_liquid_cells(group_liquids: &mut [Option<LiquidMesh>]) {
         let Some(m) = slot else { continue };
         let keys: Vec<Option<(i32, i32)>> = (0..m.wet.len()).map(|c| key(m, c)).collect();
         let shared = m.shared.clone();
-        m.retain_cells(|c| !shared[c] || keys[c].is_none_or(|k| owner.get(&k) == Some(&gi)));
-        if m.indices.is_empty() {
-            *slot = None; // every cell this group held belonged to a neighbour
-        }
+        // Drawn no more, still wet: a mesh left with no triangles keeps its cells for the query.
+        m.retain_drawn(|c| !shared[c] || keys[c].is_none_or(|k| owner.get(&k) == Some(&gi)));
     }
 }
 
@@ -704,6 +702,7 @@ mod doodad_base_tests {
     fn grp(interior: bool) -> WmoGroupInfo {
         WmoGroupInfo {
             interior,
+            indoor: interior,
             show_skybox: false,
             bbox_min: [-1.0; 3],
             bbox_max: [1.0; 3],
