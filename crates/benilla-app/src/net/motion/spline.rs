@@ -176,13 +176,18 @@ impl Spline {
     }
 }
 
-/// Uniform Catmull-Rom position and `d/du` tangent on `pts[i] → pts[i+1]` at `u ∈ [0,1]`, the
-/// ends duplicated as the 1.12 client stores them (`0x601d30`, `0x601e66`), so the curve passes
-/// every waypoint.
+/// Uniform Catmull-Rom position and `d/du` tangent on `pts[i] → pts[i+1]` at `u ∈ [0,1]`. The
+/// guard points are the ones the 1.12 client stores: past the end the last point again
+/// (`0x601e66`), before the start the second point's reflection through the first (`0x601e83`),
+/// which a create block's path carries on the wire.
 fn catmull_rom(pts: &[[f32; 3]], i: usize, u: f32) -> ([f32; 3], [f32; 3]) {
-    let p0 = pts[i.saturating_sub(1)];
     let p1 = pts[i];
     let p2 = pts[i + 1];
+    let p0 = if i == 0 {
+        [0, 1, 2].map(|a| p1[a] - (p2[a] - p1[a]))
+    } else {
+        pts[i - 1]
+    };
     let p3 = pts[(i + 2).min(pts.len() - 1)];
     let (u2, u3) = (u * u, u * u * u);
     let mut pos = [0.0f32; 3];
@@ -2574,6 +2579,21 @@ mod tests {
             pos[1].abs() > 0.1,
             "expected a curved deviation off the y=0 chord, got {pos:?}"
         );
+    }
+
+    /// The first leg leaves at its whole chord a segment, its guard the second point's reflection
+    /// (`0x601e83`); the last arrives at half its chord, its guard the last point again.
+    #[test]
+    fn a_flying_paths_first_leg_starts_at_full_tangent() {
+        let bend = [[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 10.0, 0.0]];
+        let (at, tangent) = catmull_rom(&bend, 0, 0.0);
+        assert_eq!((at, tangent), ([0.0; 3], [10.0, 0.0, 0.0]));
+        // p1 (0,0), p2 (10,0), p3 (10,10), guard (-10,0) at u = 1/2.
+        let (at, _) = catmull_rom(&bend, 0, 0.5);
+        assert_eq!(at, [5.625, -0.625, 0.0]);
+        // The end's guard doubles the last point: half the chord's tangent there.
+        let (at, tangent) = catmull_rom(&bend, 1, 1.0);
+        assert_eq!((at, tangent), ([10.0, 10.0, 0.0], [0.0, 5.0, 0.0]));
     }
 
     /// A straight climb pitches by the tangent (45° here) and never banks: θ = 2·acos(1) = 0.
