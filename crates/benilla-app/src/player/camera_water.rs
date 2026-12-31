@@ -27,9 +27,10 @@ const MIN_HEADROOM: f32 = 1.0 / 9.0;
 
 /// The camera target's liquid band, the two bits `0x511ad0` writes into `[cam+0x90]`. Both are
 /// cleared before any test (`0x511ae3`), so every frame re-derives the band: no hysteresis.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(super) enum WaterBand {
     /// Neither bit: no liquid, or deeper than [`SUBMERGE_EDGE`] past the pivot target.
+    #[default]
     Clear,
     /// `0x100000`: at or near the surface; the floor lifts the pivot to `surface + 2/9`.
     Surface,
@@ -57,6 +58,22 @@ pub(super) fn classify(surface_y: Option<f32>, feet_y: f32, target: f32) -> (Wat
         WaterBand::Clear
     };
     (band, d)
+}
+
+/// The view pitch a step from band `was` to `now` turns the camera to, up-positive radians
+/// (`0x50ecbb`-`0x50ed09`): surfacing takes `cameraSurfaceFinalPitch` and submerging
+/// `cameraSubmergeFinalPitch`, degrees looking down. No other step does, nor an angle of 0.
+pub(super) fn crossing_pitch(
+    was: WaterBand,
+    now: WaterBand,
+    options: &super::camera_dynamics::CameraOptions,
+) -> Option<f32> {
+    let down = match (was, now) {
+        (WaterBand::Submerge, WaterBand::Surface) => options.surface_final_pitch,
+        (WaterBand::Surface, WaterBand::Submerge) => options.submerge_final_pitch,
+        _ => return None,
+    };
+    (options.water_collision && down != 0.0).then_some(-down.to_radians())
 }
 
 /// The floor/cap pair the corridor block leaves in `[ebp-0x4]` / `[ebp-0xc]`.
