@@ -103,3 +103,23 @@ python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>
 python frame_sections.py --recorded crates/benilla-app/src/game_plugins/frame.txt --actual <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --take PostUpdate
 # frame.txt +111 -104; afterwards only Last differs
 # => the 8 GB floor stops a gate on lenovo2's outside dips too (they come back within minutes): --floor-gb 5 there; a fresh world-gfx needs ~14 min, check-gfx ~11.5 min beside an app-lib build
+
+------------------------------------------------------------------
+2026-12-31 21:05 | lenovo2, Windows | the sync's gates after merging main through 0530a9b6f (upstream 1e6107890: the camera and the listener ride at a mount's height)
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-trimmed> --gates app-lib --floor-gb 5 --log-dir <scratch>/gates-tb
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check-gfx,formats,m2 --floor-gb 5 --log-dir <scratch>/gates-gfx    # side by side
+# check-gfx ok (587 s), the wgpu-hal bind_cbv warning alone; formats ok, 712 passed, 1 ignored (101 s); m2 ok, 22 passed (20 s), the new gate
+# app-lib (trimmed) 7903 passed, 2 failed (the stack-budget test, the frame test), 21 ignored (1374 s); lowest 9.5 GB while both lanes built
+# the trimmed lane's summary died with "line 230: syntax error": this run edited sync_gates.sh (the m2 gate) while that lane's bash
+#   was still reading it, which shifts the offsets bash reads the rest from; the gate's own result was already printed
+cargo test --locked --profile dev-fast -p benilla-formats --test camera_swim_pivot_drop    # in benilla-gfx, CARGO_TARGET_DIR=target/upstream-sync, WOW_DATA=<1.12.1 Data>, BENILLA_REQUIRE_DATA=1
+# 5 passed, the two new mount / collision-box tests on the shipped models among them
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check --floor-gb 5 --log-dir <scratch>/gates-gfx2
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates app-lib --floor-gb 5 --log-dir <scratch>/gates-gfx3
+# check ok (363 s); app-lib 7919 passed, 1 failed (the stack-budget test), 21 ignored (1614 s); lowest 8.3 GB
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --show Last
+# Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text, exit 0
+python scripts/sync-reference.py <scratch>/benilla-re --check    # in both checkouts, after git clone --filter=blob:none --no-checkout https://github.com/samwhosung/benilla-re
+# 11 tables match benilla-re at c854c4e9f3db on both
+# => never edit sync_gates.sh while a run of it is in progress; a blob-less benilla-re clone (under 1 MB, seconds) is enough for the reference gate on a PC without a checkout
