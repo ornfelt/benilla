@@ -623,6 +623,10 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("cameraDive", "1"),
     same("cameraSurfacePitch", "0.0").checked(benilla_ui::script::check_camera_pitch),
     same("cameraSubmergePitch", "18.0").checked(benilla_ui::script::check_camera_pitch),
+    // Where the view turns on surfacing and on diving under (`0x50be6c`, `0x50be8f`, read at
+    // `0x50ecd0` and `0x50eced`), `0x50b380`. Ours: `player::camera_water::crossing_pitch`.
+    same("cameraSurfaceFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch),
+    same("cameraSubmergeFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch),
     // `cameraTerrainTilt` `[0xbe0fd4]` "0" (`0x50bcfd`), Follow Terrain: probe and staircase
     // `0x50d900`, arm `0x50dbc0`; ours is `player::camera_dynamics::TerrainTilt`.
     same("cameraTerrainTilt", "0"),

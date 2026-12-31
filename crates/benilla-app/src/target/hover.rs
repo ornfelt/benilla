@@ -353,7 +353,7 @@ impl UnitPicker<'_, '_> {
 
         // ── Broad phase, then pass 1 and pass 2 ──
         let mut candidates: Vec<Candidate> = Vec::new();
-        // Units with skinned parts: out of the box fallback even when the broad phase rejects them.
+        // Units with a skinned body: out of the box fallback even when the broad phase rejects them.
         let mut faithful: HashSet<Entity> = HashSet::new();
         // Every unit past the filters and the broad phase, with its pass-2 priority: the units a
         // billboard card's hit may name.
@@ -382,12 +382,17 @@ impl UnitPicker<'_, '_> {
             let worn = held.map_or(&[][..], |h| h.spawned_slots().as_slice());
             // Membership in `faithful` is decided before the broad phase rejects; the parts are
             // collected below, for the survivors only.
-            if !children.iter().any(|c| parts.contains(c)) && worn.iter().all(Option::is_none) {
+            let posed_body = children.iter().any(|c| parts.contains(c));
+            if !posed_body && worn.iter().all(Option::is_none) {
                 // Its cards still take the narrow test: no skeleton's sphere bounds them.
                 admitted.insert(entity, priority);
                 continue; // static/cube unit → the AABB fallback below
             }
-            faithful.insert(entity);
+            // A static body, one whose attach got no palette rig among them, keeps its box test
+            // whatever it holds.
+            if posed_body {
+                faithful.insert(entity);
+            }
             // Broad phase: the playing sequence's bounds sphere, scaled by `OBJECT_FIELD_SCALE_X`.
             // An unauthored radius passes (the reference uses the header sphere), as does a mounted
             // unit (the reference sizes it from the mount's box).
@@ -473,7 +478,7 @@ impl UnitPicker<'_, '_> {
             }
         }
 
-        // ── The box fallback, for skinless units only ──
+        // ── The box fallback, for skinless bodies only ──
         // The nearest part per parent is the union's hit; `dir` is normalized, so `t` is a world
         // distance like the hits above.
         for (child_of, aabb, gt, drawn) in meshes.iter() {
@@ -1664,6 +1669,22 @@ mod tests {
             fx::caster(1.5),
         ));
         world
+    }
+
+    /// A static body is picked by its box whether or not it holds an item: the held model is more
+    /// geometry of the unit's, not in place of its own (`0x480d90`).
+    #[test]
+    fn a_static_body_holding_an_item_is_picked_by_its_body() {
+        let mut world = unit_pick_world();
+        let body = unit_at(&mut world, 5, 0.0, foe());
+        assert_eq!(pick_under(&mut world, None).target, Some(body), "bare");
+        let axe = world.spawn(ChildOf(body)).id();
+        let mut spawned = [None; 8];
+        spawned[0] = Some(axe);
+        world
+            .entity_mut(body)
+            .insert(HeldAttached::with_spawned(spawned));
+        assert_eq!(pick_under(&mut world, None).target, Some(body), "armed");
     }
 
     /// A dead Writhing Highborne (`Creature\Ghost2\Ghost2.m2`): its death sequence fades both body

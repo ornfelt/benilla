@@ -901,6 +901,8 @@ pub(crate) struct CameraControl {
     /// The framing pivot's height channel ([`PivotGlide`]), on the camera rather than the body so
     /// it glides through a change of subject (a shapeshift, a far-sight switch).
     pub(super) pivot: PivotGlide,
+    /// Last frame's water band, whose change turns the view ([`cross_water`]).
+    pub(super) water_band: super::camera_water::WaterBand,
     /// `cameraPivot`'s pitch-bias channel ([`SmartPivot`]).
     pub(super) smart_pivot: SmartPivot,
     /// `cameraTerrainTilt`'s ground-pitch channel and its 100 ms probe throttle ([`TerrainTilt`]).
@@ -1750,6 +1752,29 @@ impl CameraControl {
     }
 }
 
+/// The view's turn as the camera's target dives under or surfaces
+/// ([`super::camera_water::crossing_pitch`]): at once in mouselook (`0x50ed18`), else over the
+/// pitch's channel at `pitch_speed` degrees a second (`0x50ed34`).
+fn cross_water(
+    rig: &mut CameraControl,
+    cam: &mut FlyCam,
+    band: super::camera_water::WaterBand,
+    options: &super::camera_dynamics::CameraOptions,
+    pitch_speed: f32,
+) {
+    let was = std::mem::replace(&mut rig.water_band, band);
+    let Some(pitch) = super::camera_water::crossing_pitch(was, band, options) else {
+        return;
+    };
+    if rig.look.is_some() {
+        rig.view_blend.cancel_pitch();
+        cam.pitch = pitch;
+    } else {
+        let arm = Arm::at(pitch, pitch_speed.to_radians());
+        rig.view_blend.arm_pitch(cam.pitch, &arm);
+    }
+}
+
 /// Seat the camera on whatever it orbits: our own body, or the far-sight subject `PLAYER_FARSIGHT`
 /// names (Mind Vision, Sentry Totem, Mind Control), substituting the orbit centre, sweep origin and
 /// pivot target before [`seat_camera`]. Both of the controller's seat paths call it, as far sight
@@ -1794,6 +1819,7 @@ pub(super) fn seat_on_subject(
         orbit_pos.y,
         pivot_target,
     );
+    cross_water(rig, cam, band, &dynamics.options, follow.cfg.pitch_speed);
     let corridor = if dynamics.options.water_collision {
         super::camera_water::corridor(band, depth, live_pivot)
     } else {
@@ -2755,6 +2781,60 @@ mod tests {
         near(end(cfg, 120.0, follow_cmd::TRACK), 20.0);
         cfg.tracking_style = FollowStyle::Always;
         near(end(cfg, 120.0, follow_cmd::TRACK), 45.0);
+    }
+
+    /// Diving under turns the view to `cameraSubmergeFinalPitch` and surfacing to
+    /// `cameraSurfaceFinalPitch`, over time or, in mouselook, at once; no other step turns it, nor
+    /// an angle of 0 or `cameraWaterCollision` off.
+    #[test]
+    fn crossing_the_water_turns_the_view() {
+        use super::super::camera_water::WaterBand::{self, Clear, Submerge, Surface};
+        let options = super::super::camera_dynamics::CameraOptions {
+            surface_final_pitch: 10.0,
+            ..Default::default()
+        };
+        // Degrees looking down after `secs`, from 50 at 45 a second.
+        let turn = |was: WaterBand, now, look, options, secs: f32| {
+            let mut rig = CameraControl {
+                water_band: was,
+                look,
+                ..Default::default()
+            };
+            let mut cam = FlyCam {
+                yaw: 0.0,
+                pitch: -50.0_f32.to_radians(),
+                speed: 0.0,
+            };
+            cross_water(&mut rig, &mut cam, now, &options, 45.0);
+            super::super::camera_view::step_pitch(&mut rig, &mut cam, secs);
+            // The next frame in the same band changes nothing.
+            cross_water(&mut rig, &mut cam, now, &options, 45.0);
+            assert_eq!(rig.water_band, now);
+            -cam.pitch.to_degrees()
+        };
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 0.01, "{got}, not {want}");
+        near(turn(Surface, Submerge, None, options, 1.1), 5.0);
+        near(turn(Surface, Submerge, None, options, 0.5), 27.5);
+        near(turn(Submerge, Surface, None, options, 1.1), 10.0);
+        near(
+            turn(Surface, Submerge, Some(LookButton::Right), options, 0.0),
+            5.0,
+        );
+        for (was, now) in [
+            (Clear, Surface),
+            (Clear, Submerge),
+            (Submerge, Clear),
+            (Surface, Clear),
+            (Surface, Surface),
+        ] {
+            near(turn(was, now, None, options, 1.1), 50.0);
+        }
+        let mut off = options;
+        off.water_collision = false;
+        near(turn(Surface, Submerge, None, off, 1.1), 50.0);
+        let mut zero = options;
+        zero.submerge_final_pitch = 0.0;
+        near(turn(Surface, Submerge, None, zero, 1.1), 50.0);
     }
 
     /// Far sight takes no return, not even under a Never row an addon turned on.
