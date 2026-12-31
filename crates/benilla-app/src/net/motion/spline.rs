@@ -13,7 +13,7 @@ use crate::player::swim_enter_depth;
 
 use super::super::{ActiveMover, GuidIndex, NetEntity, ObjectStore};
 use super::facing::{heading_between, resolve_facing, smoothed};
-use super::DisplayFacing;
+use super::{yaw_of, DisplayFacing};
 
 /// A server-dictated path (`SMSG_MONSTER_MOVE`) in raw WoW coordinates, walked at constant speed
 /// over `duration` from `start`; present only while the unit is on it.
@@ -143,6 +143,22 @@ impl Spline {
             want -= len;
         }
         (*pts.last().unwrap(), None, 0.0)
+    }
+
+    /// The attitude inside the yaw at `now`: a flying path's pitch and bank, a swimming unit's
+    /// travel pitch (`0x60a110`), a walker's none; roll composes innermost, about the travel axis.
+    pub(super) fn tilt(&self, now: Instant, swimming: bool) -> Quat {
+        let (pitch, bank) = if !self.grounded {
+            self.flight_attitude(now)
+        } else if swimming {
+            (self.sample(now).2, 0.0)
+        } else {
+            (0.0, 0.0)
+        };
+        if pitch == 0.0 && bank == 0.0 {
+            return Quat::IDENTITY;
+        }
+        Quat::from_rotation_x(pitch) * Quat::from_rotation_z(bank)
     }
 
     /// The flying `(pitch, bank)` in radians (`0x7c5490`'s flying branch): pitch is the tangent's
@@ -372,8 +388,9 @@ fn create_spline_enabled() -> bool {
     })
 }
 
-/// Writes every path-walking entity's translation and rotation from its [`Spline`] each frame;
-/// scale is left alone.
+/// Writes every path-walking entity's translation and raw facing from its [`Spline`] each frame;
+/// scale is left alone. A unit's display turns to that facing
+/// ([`super::facing::drive_display_facing`]); a body it does not govern shows it at once.
 #[allow(clippy::type_complexity)] // one Bevy system's full input set
 pub(in crate::net) fn sample_splines(
     mut commands: Commands,
@@ -386,9 +403,9 @@ pub(in crate::net) fn sample_splines(
         Option<&super::super::Guid>,
         // A deck path's destination; `transport::compose_riders` carries it to the world later.
         Option<&mut crate::transport::TransportRider>,
-        // Who turns to the end's facing through the display smoother.
+        // Who shows the path's facing through the display smoother.
         Option<&NetEntity>,
-        Option<&ObjectStore>,
+        Option<&mut DisplayFacing>,
         Has<ActiveMover>,
         // The mover state the path's end stops ([`stop_at_path_end`]).
         Option<&mut crate::net::RemoteMotion>,
@@ -409,9 +426,11 @@ pub(in crate::net) fn sample_splines(
     // The paths that ended facing a unit, resolved once every path has moved this frame; `true`
     // for a deck path, whose rider takes the facing.
     let mut facing_targets: Vec<(Entity, u64, [f32; 3], bool)> = Vec::new();
-    for (entity, spline, mut t, swimming, guid, rider, net, store, mover, mut motion) in &mut q {
-        let unit_flags = store.map_or(0, |s| s.0.unit_flags());
-        let (wow_pos, facing, pitch) = spline.sample(now);
+    for (entity, spline, mut t, swimming, guid, rider, net, mut display, mover, mut motion) in
+        &mut q
+    {
+        let smooth = smoothed(net.map(|n| n.kind), mover);
+        let (wow_pos, facing, _) = spline.sample(now);
         // A deck path's sample is the rider's transport-local pose, composed later this frame.
         if let Some(deck) = spline.deck {
             // Written as a world pose it would sit near the map origin, so a missing or mismatched
@@ -454,22 +473,16 @@ pub(in crate::net) fn sample_splines(
         let was = tick.then(|| bevy_to_wow(t.translation));
         t.translation = wow_to_bevy(wow_pos);
         if let Some(f) = facing {
-            // A flying spline takes the full attitude, a swimming unit its travel pitch
-            // (`0x60a110`), a walker none; roll composes innermost, about the travel axis.
-            let (pitch, bank) = if !spline.grounded {
-                spline.flight_attitude(now)
-            } else if swimming {
-                (pitch, 0.0)
-            } else {
-                (0.0, 0.0)
-            };
-            t.rotation = if pitch != 0.0 || bank != 0.0 {
-                Quat::from_rotation_y(f)
-                    * Quat::from_rotation_x(pitch)
-                    * Quat::from_rotation_z(bank)
-            } else {
-                Quat::from_rotation_y(f)
-            };
+            let tilt = spline.tilt(now, swimming);
+            face(
+                &mut commands,
+                entity,
+                &mut t,
+                display.as_deref_mut(),
+                smooth,
+                f,
+                tilt,
+            );
         }
         // The mover walks the path, its position and, from the tangent, its facing written each
         // step (`0x7c5490`), so whatever ends the path leaves it standing where the path had it.
@@ -495,12 +508,15 @@ pub(in crate::net) fn sample_splines(
                 other => {
                     let rest = resolve_facing(other, wow_pos, |_| None);
                     if let Some(f) = rest {
-                        rest_facing(
+                        let tilt = Quat::IDENTITY;
+                        face(
                             &mut commands,
                             entity,
                             &mut t,
-                            smoothed(net.map(|n| n.kind), unit_flags, mover),
+                            display.as_deref_mut(),
+                            smooth,
                             f,
+                            tilt,
                         );
                     }
                     rest
@@ -530,7 +546,8 @@ pub(in crate::net) fn sample_splines(
         let Some(f) = resolve_facing(MonsterMoveFacing::Target(guid), at, |_| target) else {
             continue;
         };
-        let Ok((_, _, mut t, _, _, rider, net, store, mover, motion)) = q.get_mut(entity) else {
+        let Ok((_, _, mut t, _, _, rider, net, mut display, mover, motion)) = q.get_mut(entity)
+        else {
             continue;
         };
         if on_deck {
@@ -538,9 +555,17 @@ pub(in crate::net) fn sample_splines(
                 rider.local_orientation = f;
             }
         } else {
-            let flags = store.map_or(0, |s| s.0.unit_flags());
-            let smooth = smoothed(net.map(|n| n.kind), flags, mover);
-            rest_facing(&mut commands, entity, &mut t, smooth, f);
+            let smooth = smoothed(net.map(|n| n.kind), mover);
+            let tilt = Quat::IDENTITY;
+            face(
+                &mut commands,
+                entity,
+                &mut t,
+                display.as_deref_mut(),
+                smooth,
+                f,
+                tilt,
+            );
             if let Some(mut rm) = motion {
                 rm.orientation = f;
             }
@@ -571,15 +596,28 @@ fn stop_at_path_end(rm: &mut crate::net::RemoteMotion, at: [f32; 3], facing: Opt
     rm.flags &= !PATH_END_STOP;
 }
 
-/// A finished path's raw facing `f`. A smoothed unit takes it as the goal its display facing
-/// turns to over the next frames (`0x600cd0`), from where the path left it: the display is never
-/// reset on a move (`0x601020` runs only at create and reactivate, `0x5fbaa8`, `0x5fbd81`). Its
-/// ring starts empty, as no state is kept while a path drives the unit. Anything else shows it.
-fn rest_facing(commands: &mut Commands, e: Entity, t: &mut Mut<Transform>, smooth: bool, f: f32) {
-    if smooth {
-        commands.entity(e).insert(DisplayFacing::seeded(f));
-    } else {
-        t.rotation = Quat::from_rotation_y(f);
+/// A path's raw facing `f`, its tangent on the way and its end's facing after. A smoothed unit takes
+/// it as the goal its display turns to (`0x600cd0`), from where it is drawn: nothing on a move
+/// resets the display (`0x601020` runs only at create and reactivate, `0x5fbaa8`, `0x5fbd81`).
+/// Anything else shows it, with the path's attitude `tilt`.
+#[allow(clippy::too_many_arguments)]
+fn face(
+    commands: &mut Commands,
+    e: Entity,
+    t: &mut Mut<Transform>,
+    display: Option<&mut DisplayFacing>,
+    smooth: bool,
+    f: f32,
+    tilt: Quat,
+) {
+    match display {
+        _ if !smooth => t.rotation = Quat::from_rotation_y(f) * tilt,
+        Some(d) => d.set_raw(f),
+        None => {
+            commands
+                .entity(e)
+                .insert(DisplayFacing::turning(yaw_of(t.rotation), f));
+        }
     }
 }
 

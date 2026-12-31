@@ -405,10 +405,10 @@ pub(super) fn reconcile_lerp(
 /// `0x8026bc`, the guard on the `0x618f80` angular velocity.
 const FACING_DEAD_ZONE: f32 = 9.5367e-7;
 
-/// One frame of the pre-fire facing interp, a remote's only smoothed facing (`0x618f80`
-/// shortest-arc rate into `+0x144`, integrated by `0x7c4f30`): linear in time, landing at the
-/// fire-time, where the apply snaps and `0x617e90` zeroes `+0x148`.
-pub(super) fn facing_lerp(orientation: f32, target: f32, dt: f32, remaining_s: f32) -> f32 {
+/// The turn, rad/s, that lands `orientation` on `target` in `left_s` by the shortest arc, the
+/// pre-fire facing interp's (`0x618f80` into `+0x144`), which the step takes in place of the turn
+/// bits' (`0x618920`); `None` under the guard. The apply then snaps, and `0x617e90` zeroes `+0x148`.
+pub(super) fn facing_rate(orientation: f32, target: f32, left_s: f32) -> Option<f32> {
     use std::f32::consts::{PI, TAU};
     let mut d = (target - orientation) % TAU;
     if d > PI {
@@ -416,10 +416,21 @@ pub(super) fn facing_lerp(orientation: f32, target: f32, dt: f32, remaining_s: f
     } else if d < -PI {
         d += TAU;
     }
-    if d.abs() < FACING_DEAD_ZONE {
-        return orientation;
-    }
-    orientation + d * (dt / (dt + remaining_s))
+    let rate = d / left_s;
+    (rate.abs() >= FACING_DEAD_ZONE).then_some(rate)
+}
+
+/// The chord of a turn at `rate` over `dt` from `facing`: the heading it lies along and its length
+/// over the arc's. A mover that turns as it travels goes round a circle of radius speed over rate
+/// (`0x7c52c0`), whatever the frame's length.
+fn chord(facing: f32, rate: f32, dt: f32) -> (f32, f32) {
+    let half = rate * dt * 0.5;
+    let shrink = if half.abs() < 1.0e-3 {
+        1.0 - half * half / 6.0
+    } else {
+        half.sin() / half
+    };
+    (facing + half, shrink)
 }
 
 /// Applies one relayed move, the reference's snap and re-seed at arrival (`0x7c6420`) or at fire
@@ -629,7 +640,8 @@ pub(in crate::net) struct Reckoned {
 /// slides it along walls and the bed; it rises no higher than the water's rest line. A rider steps
 /// alike, from its world pose on the deck as it stands (`frame`); with no `world`, nothing is
 /// resolved.
-/// `modes` is the whole flags word, granted modes included; `owner` what its unit says of it.
+/// `modes` is the whole flags word, granted modes included; `owner` what its unit says of it;
+/// `rate` the turn the facing interp sets ([`facing_rate`]), else the turn bits'.
 #[allow(clippy::too_many_arguments)] // the step's whole input
 pub(in crate::net) fn reckon(
     e: Entity,
@@ -638,11 +650,13 @@ pub(in crate::net) fn reckon(
     modes: u32,
     owner: crate::player::MoverOwner,
     frame: MoverFrame,
+    rate: Option<f32>,
     dt: std::time::Duration,
     world: Option<&MoverWorld>,
 ) -> Reckoned {
     let dt_s = dt.as_secs_f32();
-    let (mut pos, orientation, mut vertical_velocity, speed) = rm.advance_in(&frame, speeds, dt_s);
+    let (mut pos, orientation, mut vertical_velocity, speed) =
+        rm.advance_in(&frame, speeds, rate, dt_s);
     let mut held = 0.0f32;
     let afloat = rm.flags & move_flags::SWIMMING != 0;
     let integrating = rm.flags & move_flags::INTEGRATED != 0 || idle_gate_disabled();
@@ -689,11 +703,13 @@ pub(in crate::net) fn reckon(
         let ms = total.floor().max(0.0);
         let carry_out = total - ms;
         let secs = ms * 0.001;
+        let turn = rate.unwrap_or_else(|| crate::net::current_turn(&speeds, rm.flags));
+        let (along, shrink) = chord(rm.orientation, turn, secs);
         let disp = if body.st.flags & move_flags::FALLING != 0 {
             let v = body.st.f84 * secs;
             [body.st.f68 * v, body.st.f6c * v, 0.0]
         } else if afloat {
-            let stroke = rm.swim_velocity(speeds, orientation);
+            let stroke = rm.swim_velocity(speeds, along);
             body.st.f84 = speed;
             let mut rise = stroke[2] * secs;
             // The waterline is a ceiling to the feet (`0x632c6f`), as for our own swimmer; GM
@@ -704,7 +720,7 @@ pub(in crate::net) fn reckon(
                     rise = rise.min((rest - rm.wow_pos[2]).max(0.0));
                 }
             }
-            [stroke[0] * secs, stroke[1] * secs, rise]
+            [stroke[0] * shrink * secs, stroke[1] * shrink * secs, rise]
         } else {
             let [x, y] = body.walk;
             let speed = x.hypot(y);
@@ -713,7 +729,8 @@ pub(in crate::net) fn reckon(
                 body.st.f68 = x / speed;
                 body.st.f6c = y / speed;
             }
-            [x * secs, y * secs, 0.0]
+            let [x, y] = rm.walk_velocity(speeds, along);
+            [x * shrink * secs, y * shrink * secs, 0.0]
         };
         let intended = [rm.wow_pos[0] + disp[0], rm.wow_pos[1] + disp[1]];
         // `WATER_WALKING` makes the liquid plane floor unless swimming or pitched at or below −37°
@@ -821,7 +838,7 @@ pub(in crate::net) fn catch_up(
         return false;
     }
     let late = std::time::Duration::from_secs_f64(late_ms / 1000.0);
-    let step = reckon(e, rm, speeds, modes, owner, frame, late, world);
+    let step = reckon(e, rm, speeds, modes, owner, frame, None, late, world);
     if let Some((drop, zspeed)) = rm.keep_step(&step) {
         landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
     }
@@ -834,7 +851,8 @@ pub(in crate::net) fn catch_up(
 
 /// Dead-reckons every remote mover in the world's frame each frame from its flags, then resolves
 /// the step against the world ([`reckon`]). The wire has no blocked bit: a mover held by a wall is
-/// held by ours. Real time, the clock the fire-times are on.
+/// held by ours. Real time, the clock the fire-times are on. Its facing is the mover's raw one,
+/// which the display turns to ([`super::facing::drive_display_facing`]).
 pub(in crate::net) fn extrapolate_remote_units(
     movers: RemoteMovers<Without<crate::transport::TransportRider>>,
 ) {
@@ -854,7 +872,6 @@ pub(crate) fn extrapolate_riders(movers: RemoteMovers<With<crate::transport::Tra
 #[allow(clippy::type_complexity)] // one system's full input set
 pub(crate) struct RemoteMovers<'w, 's, F: bevy::ecs::query::QueryFilter + 'static> {
     time: Res<'w, Time<Real>>,
-    commands: Commands<'w, 's>,
     world: MoverWorld<'w, 's>,
     /// The units a charmed mover's `0x5fa550` follows its charm chain through.
     units: Query<'w, 's, &'static crate::net::ObjectStore>,
@@ -874,8 +891,6 @@ pub(crate) struct RemoteMovers<'w, 's, F: bevy::ecs::query::QueryFilter + 'stati
             &'static mut Transform,
             &'static mut RemoteMotion,
             Option<&'static UnitSpeeds>,
-            Option<&'static mut crate::creature_anim::BodyTwist>,
-            Has<super::FacingStep>,
             Option<&'static mut crate::transport::TransportRider>,
             // The body we steer is no rider of `compose_riders`: its deck is not this step's.
             Has<crate::net::Embodied>,
@@ -884,8 +899,6 @@ pub(crate) struct RemoteMovers<'w, 's, F: bevy::ecs::query::QueryFilter + 'stati
             // Modes from `SMSG_SPLINE_MOVE_*`, which vmangos sends only for a unit it drives; a
             // player's ride the pose, so the union is the reference's one `CMovement+0x40` word.
             Option<&'static crate::net::UnitMoveModes>,
-            // Whose standing facing the display smoother turns ([`super::facing::smoothed`]).
-            Option<&'static crate::net::NetEntity>,
             Option<&'static crate::net::ObjectStore>,
         ),
         (
@@ -900,7 +913,6 @@ pub(crate) struct RemoteMovers<'w, 's, F: bevy::ecs::query::QueryFilter + 'stati
 fn step_movers<F: bevy::ecs::query::QueryFilter + 'static>(movers: RemoteMovers<F>) {
     let RemoteMovers {
         time,
-        mut commands,
         world,
         units,
         index,
@@ -910,12 +922,8 @@ fn step_movers<F: bevy::ecs::query::QueryFilter + 'static>(movers: RemoteMovers<
         mut sampled,
         movers: mut q,
     } = movers;
-    use crate::creature_anim::{ease_strafe_yaw, strafe_body_offset, wrap_pi};
-    let frame_dt = time.delta_secs();
     let now_ms = time.elapsed_secs_f64() * 1000.0;
-    for (e, mut t, mut rm, speeds, twist, latched, rider, embodied, guid, granted, net, store) in
-        &mut q
-    {
+    for (e, mut t, mut rm, speeds, rider, embodied, guid, granted, store) in &mut q {
         // Pushed off its lift this frame, it steps in the world from the next.
         if rider.as_ref().is_some_and(|r| r.left()) {
             continue;
@@ -965,59 +973,37 @@ fn step_movers<F: bevy::ecs::query::QueryFilter + 'static>(movers: RemoteMovers<
         let owner = owner_of(store, |guid| {
             units.get(*index.as_deref()?.0.get(&guid)?).ok()
         });
-        let reckoned = reckon(e, &rm, s, modes, owner, frame, step, Some(&world));
+        // The pre-fire reconcile toward the queued head, facing (armed by `0x619030`) and position
+        // (`0x619090`); a teleport arms neither (`@0x61904b`, `@0x6190bb`), and a mover the tick
+        // does not step takes neither (`0x6166f5`).
+        let ahead = rm
+            .pending
+            .front()
+            .filter(|ev| ev.mv.reconciles() && rm.flags & move_flags::INTEGRATED != 0)
+            .and_then(|ev| {
+                let remaining_s = ((ev.fire_ms - now_ms) / 1000.0) as f32;
+                let (to, facing) = frame.target(&ev.mv).filter(|_| remaining_s > 0.0)?;
+                let rate = facing_rate(rm.orientation, facing, dt + remaining_s);
+                // Predicted from the pre-frame state to the fire-time.
+                let (predicted, ..) = rm.advance_in(&frame, s, rate, dt + remaining_s);
+                let swimming = ev.mv.flags & move_flags::SWIMMING != 0;
+                Some((rate, predicted, to, swimming, remaining_s))
+            });
+        let rate = ahead.and_then(|(rate, ..)| rate);
+        let reckoned = reckon(e, &rm, s, modes, owner, frame, rate, step, Some(&world));
         if let Some((drop, zspeed)) = rm.keep_step(&reckoned) {
             landings.write(crate::creature_anim::HardLanding::new(e, drop, zspeed));
         }
         let Reckoned {
             mut pos,
-            mut orientation,
+            orientation,
             vertical_velocity,
             speed,
             held,
             ..
         } = reckoned;
-        // The pre-fire reconcile toward the queued head, facing (armed by `0x619030`) and position
-        // (`0x619090`); a teleport arms neither (`@0x61904b`, `@0x6190bb`).
-        if let Some(ev) = rm.pending.front() {
-            let remaining_s = ((ev.fire_ms - now_ms) / 1000.0) as f32;
-            let target = frame
-                .target(&ev.mv)
-                .filter(|_| remaining_s > 0.0 && ev.mv.reconciles());
-            if let Some((to, facing)) = target {
-                orientation = facing_lerp(orientation, facing, dt, remaining_s);
-                // Predicted from the pre-frame state to the fire-time.
-                let (predicted, ..) = rm.advance_in(&frame, s, dt + remaining_s);
-                let swimming = ev.mv.flags & move_flags::SWIMMING != 0;
-                pos = reconcile_lerp(pos, predicted, to, swimming, dt, remaining_s);
-            }
-        }
-        // A standing creature's facing is the display smoother's, its rows 2 to 9
-        // ([`super::facing::drive_display_facing`]); only a moving one's is its mover's (row 1).
-        let unit_flags = store.map_or(0, |s| s.0.unit_flags());
-        let smoother_faces = super::facing::smoothed(net.map(|n| n.kind), unit_flags, false)
-            && !super::facing::moving(false, Some(&rm));
-        // A mouse-turning mover sends no turn flag, only facing packets, so a standing, grounded
-        // mover's applied yaw latches the shuffle (the reference's display-facing latch,
-        // `0x607ed0` to `+0xd58` `0x800`/`0x1000` to `0x712090`, anims 11 and 12).
-        let grounded_still = rm.flags
-            & (move_flags::ANY_MOVE
-                | move_flags::TURN_LEFT
-                | move_flags::TURN_RIGHT
-                | move_flags::FALLING
-                | move_flags::SWIMMING)
-            == 0;
-        let step = if grounded_still {
-            wrap_pi(orientation - rm.orientation)
-        } else {
-            0.0
-        };
-        if smoother_faces {
-            // The smoother's pump owns the latch.
-        } else if step.abs() > super::facing::TURN_LATCH_BAND {
-            commands.entity(e).insert(super::FacingStep(step));
-        } else if latched {
-            commands.entity(e).remove::<super::FacingStep>();
+        if let Some((_, predicted, to, swimming, remaining_s)) = ahead {
+            pos = reconcile_lerp(pos, predicted, to, swimming, dt, remaining_s);
         }
         rm.wow_pos = pos;
         rm.orientation = orientation;
@@ -1052,33 +1038,6 @@ fn step_movers<F: bevy::ecs::query::QueryFilter + 'static>(movers: RemoteMovers<
         let translation = wow_to_bevy(pos);
         if t.translation != translation {
             t.translation = translation;
-        }
-        if smoother_faces {
-            continue;
-        }
-        // The strafe body pose, as our own avatar's; swimming snaps the display facing to the aim
-        // (`0x607ed0`'s `mov [esi+0xc94],[esi+0xc98]`).
-        let swimming = rm.flags & move_flags::SWIMMING != 0;
-        let offset = if swimming {
-            0.0
-        } else {
-            strafe_body_offset(rm.flags)
-        };
-        let yaw = if offset != 0.0 {
-            ease_strafe_yaw(yaw_of(t.rotation), orientation, offset, frame_dt)
-        } else {
-            orientation
-        };
-        // The swim body pitch from the reported pitch, as for our own avatar (`0x60a110`).
-        let rotation = crate::creature_anim::swim_body_rotation(yaw, rm.flags, rm.pitch);
-        if t.rotation != rotation {
-            t.rotation = rotation;
-        }
-        if let Some(mut twist) = twist {
-            let gap = wrap_pi(orientation - yaw);
-            if twist.yaw_gap != gap {
-                twist.yaw_gap = gap;
-            }
         }
     }
 }
@@ -1339,9 +1298,10 @@ impl RemoteMotion {
         &self,
         frame: &MoverFrame,
         speeds: MoveSpeeds,
+        rate: Option<f32>,
         dt: f32,
     ) -> ([f32; 3], f32, f32, f32) {
-        let (mut pos, facing, vertical, speed) = self.advance(speeds, dt);
+        let (mut pos, facing, vertical, speed) = self.advance(speeds, rate, dt);
         if self.flags & move_flags::FALLING != 0 {
             let [x, y] = frame.turn_out(self.jump_xy_vel);
             pos[0] = self.wow_pos[0] + x * dt;
@@ -1350,9 +1310,18 @@ impl RemoteMotion {
         (pos, facing, vertical, speed)
     }
 
-    /// One frame of dead-reckoning: `(position, facing, vertical speed, horizontal speed)`.
-    pub(super) fn advance(&self, speeds: MoveSpeeds, dt: f32) -> ([f32; 3], f32, f32, f32) {
-        // Airborne, the direction and turn flags are ignored.
+    /// One frame of dead-reckoning: `(position, facing, vertical speed, horizontal speed)`, the
+    /// facing turning at `rate`, else as the turn bits say (`0x7c4f30`), on the ground and in the
+    /// air alike (`0x7c5385`).
+    pub(super) fn advance(
+        &self,
+        speeds: MoveSpeeds,
+        rate: Option<f32>,
+        dt: f32,
+    ) -> ([f32; 3], f32, f32, f32) {
+        let turn = rate.unwrap_or_else(|| crate::net::current_turn(&speeds, self.flags));
+        let orientation = self.orientation + turn * dt;
+        // Airborne, the travel is the launch's, whatever the direction bits and the turn.
         if self.flags & move_flags::FALLING != 0 {
             let mut pos = self.wow_pos;
             pos[0] += self.jump_xy_vel[0] * dt;
@@ -1368,20 +1337,11 @@ impl RemoteMotion {
                 crate::player::mover::fall_step(self.vertical_velocity, dt, terminal);
             pos[2] += mean_vy * dt;
             let speed = self.jump_xy_vel[0].hypot(self.jump_xy_vel[1]);
-            return (pos, self.orientation, vertical, speed);
+            return (pos, orientation, vertical, speed);
         }
 
-        // `TURN_LEFT` raises the facing.
-        let mut turn = 0.0f32;
-        if self.flags & move_flags::TURN_LEFT != 0 {
-            turn += 1.0;
-        }
-        if self.flags & move_flags::TURN_RIGHT != 0 {
-            turn -= 1.0;
-        }
-        let orientation = self.orientation + turn * speeds.turn_rate * dt;
-
-        let [dx, dy, dz] = Self::heading(self.flags, self.pitch, orientation);
+        let (along, shrink) = chord(self.orientation, turn, dt);
+        let [dx, dy, dz] = Self::heading(self.flags, self.pitch, along);
         let len = (dx * dx + dy * dy + dz * dz).sqrt();
         // `GetCurrentSpeed` (`0x7c4c90`), shared with the local controller; its walk arm
         // (`0x7c4d11`) comes before the run arm (`0x7c4d1d`), so a walking backpedal is a walk.
@@ -1389,8 +1349,8 @@ impl RemoteMotion {
         let mut pos = self.wow_pos;
         let speed = if len > 1.0e-4 {
             let step = base * dt / len; // normalized
-            pos[0] += dx * step;
-            pos[1] += dy * step;
+            pos[0] += dx * shrink * step;
+            pos[1] += dy * shrink * step;
             pos[2] += dz * step;
             base
         } else {
@@ -1774,6 +1734,7 @@ mod on_its_body {
                         rm.flags,
                         owner,
                         super::MoverFrame::World,
+                        None,
                         frame,
                         Some(&world),
                     );
@@ -1881,20 +1842,51 @@ mod on_its_body {
         assert_eq!(rm.vertical_velocity, 0.0, "a landed body falls no more");
     }
 
+    /// On the ground a turning runner's body goes round the same circle (`0x7c52c0`).
+    #[test]
+    fn a_turning_runners_body_follows_its_circle() {
+        let mut app = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)]);
+        let word = move_flags::FORWARD | move_flags::TURN_LEFT;
+        let mut run = mover(word, [0.0; 3]);
+        run.orientation = 0.0;
+        let end = step(&mut app, run, PLAYER, 30);
+        assert!(end.wow_pos[2].abs() < 1.0e-2, "on the floor");
+        let rate = 0.75 * speeds().turn_rate;
+        let (radius, angle) = (speeds().run / rate, end.orientation);
+        assert!(
+            (angle - rate * 0.5).abs() < 1.0e-3,
+            "half a second's turn: {angle}"
+        );
+        let want = [radius * angle.sin(), radius * (1.0 - angle.cos())];
+        let off = (end.wow_pos[0] - want[0]).hypot(end.wow_pos[1] - want[1]);
+        assert!(off < 2.0e-2, "{off} yd off the circle: {:?}", end.wow_pos);
+    }
+
     const FAR: u32 = move_flags::FALLING_FAR;
 
-    /// The landing clears the fall from the mover's own word (`0x7c6290`), so its turn bits act
-    /// again before any packet says so.
+    /// The landing clears the fall from the mover's own word (`0x7c6290`), so its turn is at the full
+    /// rate again before any packet says so: three quarters of it in the air (`0x7c5c73`).
     #[test]
     fn a_remotes_own_landing_ends_the_fall_in_its_word() {
         let mut app = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)]);
         let word = move_flags::FALLING | move_flags::TURN_LEFT;
         let falling = mover(word, [0.0, 0.0, 2.0]);
         let mid = step(&mut app, falling.clone(), PLAYER, 10);
-        assert_eq!((mid.flags, mid.orientation), (word, 0.0), "in the air");
+        assert_eq!(mid.flags, word, "in the air");
+        let turned = 0.75 * speeds().turn_rate * 10.0 / 60.0;
+        assert!(
+            (mid.orientation - turned).abs() < 1.0e-3,
+            "{}",
+            mid.orientation
+        );
         let down = step(&mut app, falling, PLAYER, 60);
         assert_eq!(down.flags, move_flags::TURN_LEFT);
-        assert!(down.orientation > 0.5, "it turns: {}", down.orientation);
+        let air = 0.75 * speeds().turn_rate;
+        assert!(
+            down.orientation > air + 0.1,
+            "it turns: {}",
+            down.orientation
+        );
     }
 
     /// A run off a ledge starts the fall in the word (`0x7c61f0`) at the run's velocity, from the

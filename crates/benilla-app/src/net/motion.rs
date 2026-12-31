@@ -17,7 +17,7 @@ pub(crate) mod spline;
 mod tests;
 
 pub(crate) use facing::drive_display_facing;
-pub(in crate::net) use facing::DisplayFacing;
+pub(crate) use facing::DisplayFacing;
 pub(crate) use facing::FacingStep;
 pub(in crate::net) use facing::{resolve_facing, set_raw_facing, smoothed};
 pub(crate) use modes::UnitMoveModes;
@@ -76,9 +76,9 @@ pub(super) fn pose_transform(position: [f32; 3], rotation: Quat) -> Transform {
 /// Writes a raw-WoW pose onto an existing entity, keeping the renderer's baked scale; an entity
 /// not yet query-visible on its spawn frame is skipped, as its spawn pose already placed it.
 ///
-/// A wire pose overrides the local facing turn, so it drops any [`DisplayFacing`] and the smoother
-/// re-seeds from this pose, as the reference's resync sets the goal and wipes the ring
-/// (`0x601020`).
+/// A create's pose: it starts a unit's display facing over at its own, as the reference's create
+/// and reactivate do (`0x601020`, at `0x5fbaa8` and `0x5fbd81`). A move goes through
+/// [`place_unit`].
 pub(super) fn write_pose(
     commands: &mut Commands,
     transforms: &mut Query<&mut Transform>,
@@ -93,7 +93,22 @@ pub(super) fn write_pose(
     }
 }
 
-/// The WoW yaw of a unit rotation, which is always built by [`Quat::from_rotation_y`].
+/// Puts a unit where a movement block or a relayed move has it: its position at once, its facing as
+/// the raw one its display turns to ([`set_raw_facing`]).
+pub(super) fn place_unit(
+    commands: &mut Commands,
+    transforms: &mut Query<&mut Transform>,
+    e: Entity,
+    position: [f32; 3],
+    orientation: f32,
+) {
+    if let Ok(mut t) = transforms.get_mut(e) {
+        t.translation = wow_to_bevy(position);
+        set_raw_facing(commands, e, &t, orientation);
+    }
+}
+
+/// The yaw of a unit rotation, its attitude inside the yaw.
 fn yaw_of(rotation: Quat) -> f32 {
     rotation.to_euler(EulerRot::YXZ).0
 }
