@@ -232,12 +232,13 @@ fn pack_shared(world: &World, tex: &mut DataTexture, b: &Bases, seen: &mut Seen)
     if let Some(p) = crate::rig_palette::gfx_palettes(world) {
         if seen.rig_table != Some(p.table_generation) && !p.table.is_empty() {
             seen.rig_table = Some(p.table_generation);
-            tex.write(b.rig_table, &pack4(p.table.iter().map(|&base| base as f32)));
+            let held = &p.table[..p.slots.min(p.table.len())];
+            tex.write(b.rig_table, &pack4(held.iter().map(|&base| base as f32)));
             changed.table = true;
         }
         if seen.rig_origin != Some(p.origin_generation) && !p.origins.is_empty() {
             seen.rig_origin = Some(p.origin_generation);
-            tex.write(b.rig_origin, p.origins);
+            tex.write(b.rig_origin, &p.origins[..p.slots.min(p.origins.len())]);
             changed.origin = true;
         }
         if !seen.palette_primed && !p.rows.is_empty() {

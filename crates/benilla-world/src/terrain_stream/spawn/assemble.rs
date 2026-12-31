@@ -557,10 +557,10 @@ pub fn spawn_model_entities(
         by_batch[batch_idx] = Some(entity);
         // Says the payload is a probe slot, so the exterior-payload writer passes it by; cards too,
         // as `entity_shade` reaches a card by walking up from its owner.
-        if probe_slot.is_some() {
+        if let Some(slot) = probe_slot {
             commands
                 .entity(entity)
-                .insert(crate::mesh_tag::InteriorProbePayload);
+                .insert(crate::mesh_tag::InteriorProbePayload(slot));
         }
         if !is_wmo {
             sorted.push((entity, sub.billboard.is_some()));

@@ -390,7 +390,7 @@ mod tests {
             let mut palettes = app
                 .world_mut()
                 .resource_mut::<benilla_world::rig_palette::RigPalettes>();
-            (0..(benilla_world::mesh_tag::MAX_RIG_SLOTS - 1 - HEAL_MIN_HEADROOM / 2))
+            (0..(benilla_world::mesh_tag::RIG_SLOT_CAPACITY - HEAL_MIN_HEADROOM / 2))
                 .filter_map(|_| {
                     benilla_world::rig_palette::RigSkin::allocate_bones(
                         &mut palettes,

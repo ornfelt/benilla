@@ -13,12 +13,15 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
 
-use crate::mesh_tag::MAX_RIG_SLOTS;
+use crate::interior::InteriorLit;
+use crate::mesh_tag::{
+    rig_of, InteriorProbePayload, MAX_RIG_SLOTS, NO_RIG_SLOTS, RIG_SLOT_CAPACITY,
+};
 use crate::vis_chain::VisChainOnly;
 
-/// Bone capacity across every live rig, about twice a Lower Blackrock Spire census (~61 k).
-/// Mirrored by `wow_model.wgsl`'s region declaration: keep in sync.
-pub(crate) const MAX_PALETTE_BONES: usize = 131_072;
+/// Bone capacity across every live rig, about 2,000 bodies: a crowd of armed units runs out of
+/// slots first. The shader's rows are runtime-sized, so nothing there mirrors it.
+pub(crate) const MAX_PALETTE_BONES: usize = 262_144;
 
 /// Bytes a bone: 3 `vec4` rows of the affine.
 const BONE_BYTES: u64 = 48;
@@ -33,7 +36,7 @@ pub(crate) fn rig_origin_region_offset() -> u64 {
     crate::instance_tint::region_offset() + crate::instance_tint::region_bytes()
 }
 
-/// Bytes the origin table adds (32 KB at 2048 slots).
+/// Bytes the origin table adds (128 KB).
 pub(crate) fn rig_origin_region_bytes() -> u64 {
     MAX_RIG_SLOTS as u64 * 16
 }
@@ -61,9 +64,10 @@ pub struct RigPalettes {
     rows: Arc<Vec<[f32; 4]>>,
     /// The row buffer retired by the last clone (`rows_make_mut`), reused once unshared.
     spare: Option<Arc<Vec<[f32; 4]>>>,
-    /// Slot → base bone index. Slot 0 is the tag's "no rig" sentinel and never allocated.
+    /// Slot → base bone index. The first [`NO_RIG_SLOTS`] mean "no rig" and are never allocated.
     table: Arc<Vec<u32>>,
-    /// Slot → the world position its rows are measured from, written with the rows.
+    /// Slot → the world position its rows are measured from, written with the rows; `w` is its
+    /// parts' interior probe slot ([`seat_rig_probes`]).
     origins: Arc<Vec<[f32; 4]>>,
     origin_generation: u64,
     /// Per-slot bone count; 0 = free slot.
@@ -102,7 +106,7 @@ impl Default for RigPalettes {
             slot_len: vec![0; MAX_RIG_SLOTS],
             mirrored: vec![false; MAX_RIG_SLOTS],
             free_slots: Vec::new(),
-            slot_high: 1, // slot 0 = the "no rig" tag sentinel
+            slot_high: NO_RIG_SLOTS,
             free_ranges: vec![(0, MAX_PALETTE_BONES as u32)],
             dirty: Vec::new(),
             table_generation: 0,
@@ -224,7 +228,7 @@ impl RigPalettes {
         self.peak_bones = self.peak_bones.max(self.live_bones);
         self.peak_slots = self
             .peak_slots
-            .max(self.slot_high - 1 - self.free_slots.len());
+            .max(self.slot_high - NO_RIG_SLOTS - self.free_slots.len());
         Some((slot, base))
     }
 
@@ -252,7 +256,7 @@ impl RigPalettes {
         );
         rows[3 * base as usize..3 * (base + len) as usize].fill([0.0; 4]);
         self.dirty.push((base, len, self.mirrored[s]));
-        self.set_origin(slot, Vec3::ZERO);
+        self.set_origin_word(slot, [0.0; 4]);
         // Insert sorted and coalesce with both neighbours.
         let i = self.free_ranges.partition_point(|&(b, _)| b < base);
         self.free_ranges.insert(i, (base, len));
@@ -274,8 +278,22 @@ impl RigPalettes {
 
     /// Publish a slot's origin, called by each row writer with the origin it subtracted.
     fn set_origin(&mut self, slot: u16, origin: Vec3) {
+        if let Some(&[.., probe]) = self.origins.get(slot as usize) {
+            self.set_origin_word(slot, [origin.x, origin.y, origin.z, probe]);
+        }
+    }
+
+    /// Seat the interior probe slot of a held rig slot's parts.
+    fn set_probe(&mut self, slot: u16, probe: u16) {
         let s = slot as usize;
-        let word = [origin.x, origin.y, origin.z, 0.0];
+        if self.slot_len.get(s).is_some_and(|&len| len > 0) {
+            let [x, y, z, _] = self.origins[s];
+            self.set_origin_word(slot, [x, y, z, f32::from(probe)]);
+        }
+    }
+
+    fn set_origin_word(&mut self, slot: u16, word: [f32; 4]) {
+        let s = slot as usize;
         match self.origins.get(s) {
             Some(&cur) if cur != word => {}
             _ => return,
@@ -377,7 +395,7 @@ impl RigPalettes {
         let r0 = 3 * base as usize;
         let origin_word = self.origins.get(s).copied();
         let unchanged = self.rows[r0..r0 + 3] == want
-            && origin_word == Some([origin.x, origin.y, origin.z, 0.0]);
+            && origin_word.is_some_and(|[x, y, z, _]| [x, y, z] == origin.to_array());
         if unchanged {
             return;
         }
@@ -479,7 +497,7 @@ impl RigPalettes {
     /// Live and peak occupancy: `(slots, bones, peak_slots, peak_bones)`.
     pub fn occupancy(&self) -> (usize, u32, usize, u32) {
         (
-            self.slot_high - 1 - self.free_slots.len(),
+            self.slot_high - NO_RIG_SLOTS - self.free_slots.len(),
             self.live_bones,
             self.peak_slots,
             self.peak_bones,
@@ -490,6 +508,12 @@ impl RigPalettes {
     /// [`crate::doodad_anim::REAP_LOW_WATER`], and the unit heal waits for room.
     pub fn slot_headroom(&self) -> usize {
         MAX_RIG_SLOTS - self.slot_high + self.free_slots.len()
+    }
+
+    /// The interior probe slot seated with a rig slot, for tests.
+    #[cfg(test)]
+    pub(crate) fn probe(&self, slot: u16) -> u16 {
+        self.origins[slot as usize][3] as u16
     }
 
     /// Bones not held by any rig. A unit's body takes about 119 and one slot; each worn or held model
@@ -642,12 +666,42 @@ fn compute_rig_palettes(
     }
 }
 
+/// PostUpdate, before the publish: copy an indoor part's probe slot beside its rig slot, where the
+/// shader reads it, whenever either moved. Every part of a rig stands in one room under one probe.
+#[allow(clippy::type_complexity)] // one query over the two records of a probe
+pub(crate) fn seat_rig_probes(
+    parts: Query<
+        (
+            &bevy::mesh::MeshTag,
+            Option<&InteriorLit>,
+            Option<&InteriorProbePayload>,
+        ),
+        (
+            Or<(Changed<bevy::mesh::MeshTag>, Changed<InteriorLit>)>,
+            Or<(With<InteriorLit>, With<InteriorProbePayload>)>,
+            // A twin copies its part's tag, so the part has seated the probe for both.
+            Without<crate::zfill::ZfillTwinOf>,
+            Without<crate::straddle::StraddleTwinOf>,
+        ),
+    >,
+    mut palettes: ResMut<RigPalettes>,
+) {
+    for (tag, lit, own) in &parts {
+        let probe = own.map(|p| p.0).or(lit.and_then(InteriorLit::probe));
+        if let (slot @ 1.., Some(probe)) = (rig_of(tag.0), probe) {
+            palettes.set_probe(slot, probe);
+        }
+    }
+}
+
 /// The published palette: `Arc` bumps and the frame's dirty ranges.
 #[derive(Resource, Clone)]
 struct RigPaletteExtract {
     rows: Arc<Vec<[f32; 4]>>,
     table: Arc<Vec<u32>>,
     origins: Arc<Vec<[f32; 4]>>,
+    /// The slots ever held: the prefix of both tables worth uploading.
+    slots: usize,
     dirty: Arc<Vec<(u32, u32, bool)>>,
     table_generation: u64,
     origin_generation: u64,
@@ -659,6 +713,7 @@ impl Default for RigPaletteExtract {
             rows: Arc::new(Vec::new()),
             table: Arc::new(Vec::new()),
             origins: Arc::new(Vec::new()),
+            slots: 0,
             dirty: Arc::new(Vec::new()),
             // != RigPalettes' initial 0, so the first publish uploads even an empty table.
             table_generation: u64::MAX,
@@ -689,6 +744,7 @@ fn publish_rig_palettes(mut palettes: ResMut<RigPalettes>, mut out: ResMut<RigPa
     out.rows = Arc::clone(&p.rows);
     out.table = Arc::clone(&p.table);
     out.origins = Arc::clone(&p.origins);
+    out.slots = p.slot_high;
     out.dirty = Arc::new(std::mem::take(&mut p.dirty));
     out.table_generation = p.table_generation;
     out.origin_generation = p.origin_generation;
@@ -699,6 +755,8 @@ pub(crate) struct GfxPaletteView<'a> {
     pub rows: &'a [[f32; 4]],
     pub table: &'a [u32],
     pub origins: &'a [[f32; 4]],
+    /// The slots ever held: the prefix of both tables worth writing.
+    pub slots: usize,
     /// The frame's dirty bone ranges `(base, len)`, and the published list's identity.
     pub dirty: &'a [(u32, u32, bool)],
     pub dirty_id: usize,
@@ -713,6 +771,7 @@ pub(crate) fn gfx_palettes(world: &World) -> Option<GfxPaletteView<'_>> {
             rows: d.rows.as_slice(),
             table: d.table.as_slice(),
             origins: d.origins.as_slice(),
+            slots: d.slots,
             dirty: d.dirty.as_slice(),
             dirty_id: Arc::as_ptr(&d.dirty) as usize,
             table_generation: d.table_generation,
@@ -727,8 +786,7 @@ pub struct RigPaletteMirrors(
 );
 
 /// `WOW_RIG_CENSUS=<secs>` (unparseable: 5): a periodic line of who holds the palette's slots, by
-/// lane, with a bones-per-slot histogram, denials, and the prop-probe table's occupancy: probes
-/// and rigs split the same 30 `MeshTag` payload bits, so a re-split must read both.
+/// lane, with a bones-per-slot histogram, denials, and the prop-probe table's occupancy.
 fn rig_census_every() -> Option<f32> {
     static EVERY: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *EVERY.get_or_init(|| {
@@ -790,7 +848,7 @@ fn census_rig_palettes(
          doodad={}({}) parked={}({}) unit={}({}) other={}({}) | \
          bones/slot ≤2:{} 3-4:{} 5-8:{} 9-16:{} 17-32:{} 33+:{} | \
          denied +{denied} | probes {p_live}/{p_peak} of {}",
-        MAX_RIG_SLOTS - 1,
+        RIG_SLOT_CAPACITY,
         doodad.0,
         doodad.1,
         doodad_parked.0,
@@ -817,6 +875,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(
             PostUpdate,
             (
+                seat_rig_probes,
                 compute_rig_palettes,
                 crate::rig_rider::write_rig_riders,
                 publish_rig_palettes,
@@ -824,7 +883,9 @@ pub fn plugin(app: &mut App) {
                 .chain()
                 // After the last joint-world writer: propagation, then the billboard joint pass,
                 // which rewrites joint `GlobalTransform`s in place.
-                .after(crate::billboard::BillboardPlace),
+                .after(crate::billboard::BillboardPlace)
+                // A woken unit's new slot takes its probe in the same frame.
+                .after(crate::rig_release::RigReclaim),
         );
 }
 
@@ -873,7 +934,7 @@ mod tests {
         let (s1, b1) = p.alloc(10).unwrap();
         let (s2, b2) = p.alloc(20).unwrap();
         let (s3, b3) = p.alloc(30).unwrap();
-        assert!(s1 >= 1, "slot 0 is the no-rig sentinel");
+        assert!(s1 as usize >= NO_RIG_SLOTS, "the rest read as no rig");
         assert_eq!((b1, b2, b3), (0, 10, 30));
         p.free(s2);
         assert_eq!(p.occupancy().0, 2);
@@ -973,7 +1034,7 @@ mod tests {
         assert!(p.alloc(1).is_none(), "no bones left");
         p.free(big);
         // Slot exhaustion, separately from bone exhaustion.
-        let taken: Vec<u16> = (0..MAX_RIG_SLOTS - 1)
+        let taken: Vec<u16> = (0..RIG_SLOT_CAPACITY)
             .map(|_| p.alloc(1).unwrap().0)
             .collect();
         assert!(p.alloc(1).is_none(), "no slots left");
@@ -1068,6 +1129,39 @@ mod tests {
         assert_eq!(p.origins[slot as usize], [0.0; 4]);
     }
 
+    /// An indoor part's probe rides its rig slot through every origin write, and a slot given back
+    /// keeps neither: its next owner may stand outdoors.
+    #[test]
+    fn an_indoor_parts_probe_is_seated_with_its_rig_slot() {
+        use crate::mesh_tag::{alpha_bits, probe_bits, rig_bits};
+        use bevy::mesh::MeshTag;
+        let mut app = App::new();
+        app.init_resource::<RigPalettes>()
+            .add_systems(Update, seat_rig_probes);
+        let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
+        let [unit, prop, outdoor] = [2, 3, 4].map(|bones| palettes.alloc(bones).unwrap().0);
+        let tag = |slot| MeshTag(rig_bits(slot) | alpha_bits(1.0));
+        app.world_mut()
+            .spawn((tag(unit), InteriorLit::on_bake(8191)));
+        app.world_mut()
+            .spawn((tag(prop), InteriorProbePayload(4321)));
+        app.world_mut().spawn(tag(outdoor));
+        // A part without a rig slot names its own probe.
+        app.world_mut()
+            .spawn((MeshTag(probe_bits(77)), InteriorProbePayload(77)));
+        app.update();
+        let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
+        assert_eq!(
+            [unit, prop, outdoor, 0].map(|slot| palettes.probe(slot)),
+            [8191, 4321, 0, 0]
+        );
+        palettes.set_origin(unit, Vec3::new(-9464.31, 62.17, 56.91));
+        assert_eq!(palettes.probe(unit), 8191);
+        palettes.free(unit);
+        palettes.set_probe(unit, 5);
+        assert_eq!(palettes.origins[unit as usize], [0.0; 4]);
+    }
+
     #[test]
     fn region_layout_is_consistent() {
         // `wow_model.wgsl` mirrors this layout, and wgpu checks the bound size against its struct
@@ -1106,9 +1200,9 @@ mod tests {
                 + crate::straddle::region_bytes()
                 + (MAX_PALETTE_BONES as u64) * BONE_BYTES
         );
-        // One `vec4` a slot: the shader declares `array<vec4<f32>, 2048>`.
+        // One `vec4` a slot: the shader declares `array<vec4<f32>, 8192>`.
         assert_eq!(rig_origin_region_bytes(), (MAX_RIG_SLOTS * 16) as u64);
-        // One word a slot: the shader declares `array<u32, 2048>` for both tables.
+        // One word a slot: the shader declares `array<u32, 8192>` for both tables.
         assert_eq!(
             crate::instance_tint::region_bytes(),
             (MAX_RIG_SLOTS * 4) as u64
