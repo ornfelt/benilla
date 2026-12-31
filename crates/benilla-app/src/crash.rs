@@ -4,6 +4,9 @@
 //! backtrace captured regardless of `RUST_BACKTRACE`, and the last
 //! [`benilla_world::log_ring::CAPACITY`] log lines. The path is the last stderr line.
 //!
+//! On Windows a native fault (`crate::native_fault`) leaves a report of its own,
+//! `crash-<unix-seconds>-fault-<n>.txt`, and a panic report names the faults before it.
+//!
 //! A non-unwinding panic (an allocation-failure abort, a panic in `Drop` during unwinding) never
 //! reaches a hook. Saved variables and the CVar diff are not flushed from inside a panic.
 //! Without a local state home (a hermetic capture run) no file is written.
@@ -28,6 +31,8 @@ pub(crate) fn install(build: BuildId) {
         previous(info);
         report(info, build, started.elapsed());
     }));
+    #[cfg(windows)]
+    crate::native_fault::install(move |n, fault| report_fault(n, fault, build));
 }
 
 /// The client's default error handler, installed by [`crate::run`] on its `App`: a command that
@@ -70,22 +75,63 @@ fn report(info: &PanicHookInfo<'_>, build: BuildId, uptime: Duration) {
         .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
         .unwrap_or_else(|| "<unknown>".to_owned());
     let thread = std::thread::current();
+    #[cfg(windows)]
+    let faults = crate::native_fault::recent();
+    #[cfg(not(windows))]
+    let faults = Vec::new();
+    let unix = unix_now();
     let text = render(&Report {
         build,
-        unix: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
+        unix,
         uptime,
         thread: thread.name().unwrap_or("<unnamed>"),
         location: &location,
+        kind: "panic",
         payload: &payload,
+        faults: &faults,
         backtrace: &std::backtrace::Backtrace::force_capture().to_string(),
         log: &benilla_world::log_ring::recent(),
     });
-    if let Some(path) = write(&dir, &text) {
+    if let Some(path) = write(&dir, &format!("crash-{unix}.txt"), &text) {
         eprintln!("crash report written to {}", path.display());
     }
+}
+
+/// A native fault's report, then its log line. It runs on the reporter thread, so there is no
+/// backtrace: the faulting stack is another thread's.
+#[cfg(windows)]
+fn report_fault(n: usize, fault: &crate::native_fault::Fault, build: BuildId) {
+    let (what, place) = (fault.what(), fault.place());
+    if let Some(dir) = crate::local_state::diagnostics_dir() {
+        let unix = unix_now();
+        let text = render(&Report {
+            build,
+            unix,
+            uptime: fault.uptime,
+            thread: &fault.thread_name(),
+            location: &place,
+            kind: "fault",
+            payload: &what,
+            faults: &[],
+            backtrace: "<none for a native fault>",
+            log: &benilla_world::log_ring::recent(),
+        });
+        let name = format!("crash-{unix}-fault-{n}.txt");
+        if let Some(path) = write(&dir, &name, &text) {
+            eprintln!("crash report written to {}", path.display());
+        }
+    }
+    bevy::log::error!(
+        "native fault: {what} at {place}, thread {}",
+        fault.thread_name()
+    );
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Everything the report says, gathered so rendering is pure.
@@ -95,7 +141,11 @@ struct Report<'a> {
     uptime: Duration,
     thread: &'a str,
     location: &'a str,
+    /// What `payload` is: `panic` or `fault`.
+    kind: &'a str,
     payload: &'a str,
+    /// The native faults before a panic, oldest first.
+    faults: &'a [String],
     backtrace: &'a str,
     log: &'a [String],
 }
@@ -123,7 +173,10 @@ fn render(r: &Report<'_>) -> String {
     );
     let _ = writeln!(out, "thread:    {}", r.thread);
     let _ = writeln!(out, "at:        {}", r.location);
-    let _ = writeln!(out, "panic:     {}", r.payload);
+    let _ = writeln!(out, "{}:     {}", r.kind, r.payload);
+    for fault in r.faults {
+        let _ = writeln!(out, "fault:     {fault}");
+    }
     let _ = writeln!(out, "\nbacktrace:\n{}", r.backtrace);
     let _ = writeln!(out, "last {} log lines (oldest first):", r.log.len());
     for line in r.log {
@@ -132,14 +185,10 @@ fn render(r: &Report<'_>) -> String {
     out
 }
 
-/// Writes `crash-<unix>.txt` under `dir`, creating the folder only now. Plain `fs::write`, not
+/// Writes `name` under `dir`, creating the folder only now. Plain `fs::write`, not
 /// `write_atomic`: the process is dying, and a partial report beats none.
-fn write(dir: &Path, text: &str) -> Option<PathBuf> {
-    let unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let path = dir.join(format!("crash-{unix}.txt"));
+fn write(dir: &Path, name: &str, text: &str) -> Option<PathBuf> {
+    let path = dir.join(name);
     std::fs::create_dir_all(dir).ok()?;
     std::fs::write(&path, text).ok()?;
     Some(path)
@@ -169,7 +218,9 @@ mod tests {
             uptime: Duration::from_millis(12_345),
             thread: "main",
             location: "crates/benilla-app/src/net/apply.rs:100:5",
+            kind: "panic",
             payload: "index out of bounds: the len is 3 but the index is 7",
+            faults: &["access violation reading 0x8 at 0x14148164c".to_owned()],
             backtrace: "   0: benilla_app::net::apply::apply_net_updates",
             log: &log,
         };
@@ -180,6 +231,7 @@ mod tests {
             "thread:    main",
             "at:        crates/benilla-app/src/net/apply.rs:100:5",
             "panic:     index out of bounds: the len is 3 but the index is 7",
+            "fault:     access violation reading 0x8 at 0x14148164c",
             "apply_net_updates",
             "last 1 log lines",
             "entered world",
@@ -196,13 +248,9 @@ mod tests {
 
         let dir = std::env::temp_dir().join(format!("benilla-crash-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = write(&dir, &text).expect("report written");
+        let path = write(&dir, "crash-1800000000.txt", &text).expect("report written");
         assert!(path.starts_with(&dir), "{}", path.display());
-        assert!(path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("crash-"));
+        assert_eq!(path.file_name().unwrap(), "crash-1800000000.txt");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         let _ = std::fs::remove_dir_all(&dir);
     }
