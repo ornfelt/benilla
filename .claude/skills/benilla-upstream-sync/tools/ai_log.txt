@@ -48,3 +48,15 @@ python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>
 python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/frame.actual.txt
 # Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; every other section the same text
 # => a landing constructor and a feather-fall check move nothing in the frame; frame.txt left as it is
+
+------------------------------------------------------------------
+2026-12-31 01:42 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 895445c94 (upstream 0ebc7409, riders step on their deck)
+------------------------------------------------------------------
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/frame.actual.txt --show Update
+# Last: differs (+1 -0, 32 numbered lines moved), the known staleness since 5fbf3f86; Update: differs (+4 -0, 495 numbered lines moved)
+# Update gains extrapolate_riders, its order after type(compose_riders) and its two before Input / Resume; nothing lost
+python frame_sections.py --recorded crates/benilla-app/src/game_plugins/frame.txt --actual <scratch>/frame.actual.txt --take Update
+# frame.txt +553 -549 (the four new lines, the rest renumbering); the whole lib suite's frame test then differs in Last alone
+python frame_sections.py <scratch>/gfx_frame.actual.txt <scratch>/tb_frame.actual2.txt --same Update --same PostUpdate
+# gfx-dll-backend's feature-off frame (stock Bevy, a temporary copy of frame.rs) against trimmed-bevy's: Update and PostUpdate the same text, exit 0
+# => a new system with three orderings renumbers most of Update but gains only its own lines, and stock Bevy builds the same text; Update taken by hand (5fe84361)
