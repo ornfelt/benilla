@@ -166,6 +166,13 @@ pub(crate) struct DisplayModel {
     /// How far its near preset drops in each stand state
     /// ([`benilla_formats::M2Bounds::posture_pivot_drops`]).
     pub(super) posture_pivot_drops_local: [f32; 9],
+    /// How far its near and far presets drop on a mount
+    /// ([`benilla_formats::M2Bounds::mounted_pivot_drop`]).
+    pub(super) mounted_pivot_drop_local: f32,
+    /// As a mount, its seat's height and how far that sinks in flight
+    /// ([`benilla_formats::M2Bounds::seat_z`], [`benilla_formats::M2Bounds::fly_seat_drop`]).
+    pub(super) seat_z_local: Option<f32>,
+    pub(super) fly_seat_drop_local: f32,
     /// The selection ring's radius in model-local yards before scale, the Stand footprint
     /// `sqrt(0.5 · sqrt(dx² + dy²))`, scaled by `OBJECT_FIELD_SCALE_X` (`0x608e00`/`0x60aee0`).
     pub(super) ground_radius_local: f32,
@@ -304,6 +311,9 @@ pub(crate) fn empty_shell() -> DisplayModel {
         pivot_height_local: 0.0,
         swim_pivot_drop_local: 0.0,
         posture_pivot_drops_local: [0.0; 9],
+        mounted_pivot_drop_local: 0.0,
+        seat_z_local: None,
+        fly_seat_drop_local: 0.0,
         ground_radius_local: 0.0,
         portrait_camera: None,
         cameras: std::sync::Arc::new([]),
@@ -357,6 +367,9 @@ pub(super) fn build_parts(
     let mut pivot_height_local = 0.0;
     let mut swim_pivot_drop_local = 0.0;
     let mut posture_pivot_drops_local = [0.0; 9];
+    let mut mounted_pivot_drop_local = 0.0;
+    let mut seat_z_local = None;
+    let mut fly_seat_drop_local = 0.0;
     let mut ground_radius_local = 0.0;
     let mut portrait_camera = None;
     let mut cameras: std::sync::Arc<[benilla_assets::PortraitCamera]> = std::sync::Arc::new([]);
@@ -379,15 +392,12 @@ pub(super) fn build_parts(
             terrain_tilt = (model.global_flags & 3) as u8;
             // Not the render sphere (`0xCC`), which sizes the corpse decal (`0x5d6fe0`).
             ground_radius_local = model.bounds.map_or(0.0, |b| b.ring_footprint);
-            // Attachment 17's Z + 0.0972, about neck height on every character model, else 0.9 ×
-            // the vertex-box Z extent, a box that spans every animation (`0x50cbc0`).
-            pivot_height_local = model.bounds.map_or(0.0, |b| {
-                b.pivot_z
-                    .map(|z| z + 0.0972)
-                    .unwrap_or_else(|| 0.9 * (b.bbox_max[2] - b.bbox_min[2]).max(0.0))
-            });
+            pivot_height_local = model.bounds.map_or(0.0, |b| b.camera_pivot_z());
             swim_pivot_drop_local = model.bounds.map_or(0.0, |b| b.swim_pivot_drop);
             posture_pivot_drops_local = model.bounds.map_or([0.0; 9], |b| b.posture_pivot_drops);
+            mounted_pivot_drop_local = model.bounds.map_or(0.0, |b| b.mounted_pivot_drop);
+            seat_z_local = model.bounds.and_then(|b| b.seat_z);
+            fly_seat_drop_local = model.bounds.map_or(0.0, |b| b.fly_seat_drop);
             bbox_z_local = model
                 .bounds
                 .map_or(0.0, |b| (b.bbox_max[2] - b.bbox_min[2]).max(0.0));
@@ -536,6 +546,9 @@ pub(super) fn build_parts(
     dm.pivot_height_local = pivot_height_local;
     dm.swim_pivot_drop_local = swim_pivot_drop_local;
     dm.posture_pivot_drops_local = posture_pivot_drops_local;
+    dm.mounted_pivot_drop_local = mounted_pivot_drop_local;
+    dm.seat_z_local = seat_z_local;
+    dm.fly_seat_drop_local = fly_seat_drop_local;
     dm.ground_radius_local = ground_radius_local;
     dm.portrait_camera = portrait_camera;
     dm.cameras = cameras;

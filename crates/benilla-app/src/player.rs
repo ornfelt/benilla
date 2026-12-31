@@ -97,10 +97,10 @@ use controller::control;
 pub(crate) use controller::LookSample;
 // The private camera and `state` items are re-imported for the modules beside this one, which
 // name them `super::X`.
-pub(crate) use camera::{
-    head_height, CameraControl, CameraPivot, LookConfig, LookLive, LookSteps, Looked, PressGesture,
-};
 use camera::{model_pivot_height, run_look_session, FlyCam, LookButton};
+pub(crate) use camera::{
+    CameraControl, CameraPivot, LookConfig, LookLive, LookSteps, Looked, PressGesture,
+};
 use camera_zoom::{glide_zoom, CAM_DIST_DEFAULT};
 // `/follow`: chat sends the request, `crate::target` resolves the subject into the state, and
 // `follow` owns the motion.
@@ -303,7 +303,10 @@ pub(super) type BodyQuery<'w, 's> = Query<
         Entity,
         &'static mut Transform,
         Option<&'static mut MovementState>,
-        Option<&'static CameraPivot>,
+        Option<(
+            &'static CameraPivot,
+            Option<&'static crate::entities::mount::MountChild>,
+        )>,
         // The driver and the unit's committed sheath state, which it requires.
         Option<(
             &'static crate::creature_anim::AnimDriver,

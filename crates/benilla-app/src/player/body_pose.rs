@@ -3,7 +3,9 @@
 
 use bevy::prelude::*;
 
-use super::camera::PivotPreset;
+use crate::entities::mount::MountChild;
+
+use super::camera::{Mounts, PivotPreset};
 use super::{model_pivot_height, wrap_pi, BodyQuery, CameraPivot, Player};
 
 /// Writes this frame onto the driven body and returns its camera-pivot target height;
@@ -13,6 +15,7 @@ use super::{model_pivot_height, wrap_pi, BodyQuery, CameraPivot, Player};
 pub(super) fn drive(
     player: &Player,
     body: &mut BodyQuery,
+    mounts: &Mounts,
     hard_landing: &mut MessageWriter<crate::creature_anim::HardLanding>,
     swimming: bool,
     swim_pitch: f32,
@@ -26,7 +29,8 @@ pub(super) fn drive(
 ) -> Option<f32> {
     // Scale is left alone: the renderer bakes the display scale in.
     let mut cam_pivot_target = None;
-    if let Ok((entity, mut t, motion, pivot, .., twist, _, net_entity)) = body.single_mut() {
+    if let Ok((entity, mut t, motion, pivot, _, store, _, twist, _, net_entity)) = body.single_mut()
+    {
         t.translation = player.pos;
         // The swim pitch law every observed mover shares. `swim_pitch` is the aim, leveled along
         // the surface when the rest-line cap bites, and the wire tail streams the same value.
@@ -42,7 +46,7 @@ pub(super) fn drive(
                 -player.jump_zspeed,
             ));
         }
-        cam_pivot_target = pivot_target(pivot, net_entity, preset);
+        cam_pivot_target = pivot_target(pivot, net_entity, store, mounts, preset);
         if let Some(mut motion) = motion {
             // The gait pick and the clip's rate read the speed the direction bits select
             // (`0x7c4c90(0)` at `0x5fd1fd` and `0x5fe2f0`), never the speed achieved: a body a wall
@@ -75,16 +79,22 @@ pub(super) fn drive(
 }
 
 /// The camera pivot's target height: the model-local [`CameraPivot`] times the body's raw
-/// `OBJECT_FIELD_SCALE_X`, not the eased render scale, under `preset`, clamped;
-/// [`super::camera::PivotGlide`] glides between presets. `None` until the model attaches: the
+/// `OBJECT_FIELD_SCALE_X`, not the eased render scale, under `preset` and on its mount,
+/// clamped; [`super::camera::PivotGlide`] glides between heights, a mount's and the ground's too, as
+/// each re-sets the camera's target (`0x607c50`, `0x607d84`, `0x5fda66`). `None` until the model attaches: the
 /// reference skips the camera update while the model is unresolved (`0x50e907`), so a display
 /// swap holds, then glides once.
 pub(super) fn pivot_target(
-    pivot: Option<&CameraPivot>,
+    pivot: Option<(&CameraPivot, Option<&MountChild>)>,
     net: Option<&crate::net::NetEntity>,
+    store: Option<&crate::net::ObjectStore>,
+    mounts: &Mounts,
     preset: PivotPreset,
 ) -> Option<f32> {
-    pivot.map(|p| model_pivot_height(p, net.map_or(1.0, |n| n.scale), preset))
+    let (pivot, mount) = pivot?;
+    let seat = mounts.seat(mount, store.map_or(0, |s| s.0.unit_flags()));
+    let scale = net.map_or(1.0, |n| n.scale);
+    Some(model_pivot_height(pivot, scale, preset, seat))
 }
 
 /// `WOW_TWIST_GAP=<radians>` pins the counter-twist's yaw gap; the env is read once.

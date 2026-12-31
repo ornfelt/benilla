@@ -153,6 +153,7 @@ pub fn parse_m2(cursor: &mut Cursor<&[u8]>) -> Result<M2Format> {
     let events = arr(p)?;
     // The follow camera's pivot height (`0x50cbc0`): attachment id 17's model-space Z.
     let pivot_attach_z = attachment_z(b, 17, attachments, attach_lookup);
+    let seat_attach_z = attachment_z(b, 0, attachments, attach_lookup);
 
     // --- read the arrays we keep ---
     let get = |start: usize, len: usize| -> Result<&[u8]> {
@@ -475,6 +476,7 @@ pub fn parse_m2(cursor: &mut Cursor<&[u8]>) -> Result<M2Format> {
                 collision_sphere_radius,
             },
             pivot_attach_z,
+            seat_attach_z,
             attachments: attachment_list,
             attach_lookup: attach_lookup_list,
             event_markers,
