@@ -5,10 +5,10 @@
 //! the payload decodes. In the payload the rig and alpha fields mean the same in every mode, and
 //! the bits between them switch meaning on material state:
 //!
-//! - Rig field (bits 19..=29): the instance slot into the shared buffer's slot-keyed regions, `0`
-//!   for none. The vertex stage reads the skin palette with it ([`crate::rig_palette`]) only under
-//!   `WOW_RIG_SKIN`, which comes from the mesh's own joints; the fragment stage reads the body tint
-//!   ([`crate::instance_tint`]) for every part. Every part carries its unit's slot, so a tinted
+//! - Rig field (bits 14..=29): the instance slot into the shared buffer's slot-keyed regions; a
+//!   value under [`NO_RIG_SLOTS`] is no slot. The vertex stage reads the skin palette with it
+//!   ([`crate::rig_palette`]) only under `WOW_RIG_SKIN`, which comes from the mesh's own joints; the
+//!   fragment stage reads the body tint ([`crate::instance_tint`]) for every part. Every part carries its unit's slot, so a tinted
 //!   unit tints whole (an attached model inherits its parent CM2's colours, `0x714000`); worn gear
 //!   owns a rider slot and takes the tint and the straddle waterline through its `ParentModel`
 //!   chain. Written at spawn ([`rig_bits`]) and carried by every writer but [`with_rig`].
@@ -17,10 +17,12 @@
 //! - Exterior payload (the default): bits 6..=13 are the ground-shade byte (`0` lit, `255` fully
 //!   MCSH-shadowed), mixing the batch's lit sun level toward the shaded one (`wow_model.wgsl`).
 //!   Entities ramp it ([`crate::entity_shade`]); statics leave it `0` and shade per material
-//!   (`sun_scale.x`). Bits 14..=18 are reserved.
+//!   (`sun_scale.x`).
 //! - Interior probe slot (an interior M2 prop or entity: interior material, `model_flags.z` set,
-//!   not a WMO): bits 6..=18 are the SH-probe table slot ([`crate::lighting::PropProbes`]).
-//!   [`probe_bits`] always carries a non-zero alpha, so slot 0 is valid.
+//!   not a WMO): the SH-probe table slot ([`crate::lighting::PropProbes`]). Without a rig slot it is
+//!   bits 6..=18, whose top five read as a rig field under [`NO_RIG_SLOTS`]. With one there is no
+//!   room, so it sits beside the rig slot's origin ([`crate::rig_palette`]), copied there from the
+//!   part's own record. [`probe_bits`] always carries a non-zero alpha, so slot 0 is valid.
 //!
 //! The writers, deconflicted by field and by order:
 //!
@@ -49,12 +51,12 @@
 //! convention of its own. Bit 31's one writer, `target::highlight::apply_highlight`, runs in
 //! `PostUpdate` after the `Update` payload writers, which drop the flag, and re-asserts it.
 
-/// Marks an instance whose bits 6..=18 are an interior probe slot ([`probe_bits`]): every batch of
-/// a lit interior MODD prop. The shade writer skips it even under a WMO-display GameObject, whose
-/// props ride the entity for transform only: their light is their own baked MODD colour (the
+/// The interior probe slot of an instance on the probe payload for good ([`probe_bits`]): every
+/// batch of a lit interior MODD prop. The shade writer skips it even under a WMO-display GameObject,
+/// whose props ride the entity for transform only: their light is their own baked MODD colour (the
 /// reference's `CMapDoodadDef` provider `0x6a8050`).
 #[derive(bevy::prelude::Component)]
-pub struct InteriorProbePayload;
+pub struct InteriorProbePayload(pub(crate) u16);
 
 /// Bit 31: the hover/target model-brighten flag, the reference's per-model highlight emissive
 /// (`SetHighlight` `0x614550` writes the config RGB into the CM2), added to the lighting sum.
@@ -74,14 +76,19 @@ const ALPHA_MAX: f32 = 63.0;
 /// Bits 6..=13 of the exterior payload: the ground-shade byte.
 const SHADE_MASK: u32 = 0x0000_3fc0;
 const SHADE_SHIFT: u32 = 6;
-/// Bits 6..=18 of the interior payload: the SH-probe table slot (13 bits, 8192 slots).
+/// Bits 6..=18 of a slotless interior payload: the SH-probe table slot (13 bits, 8192 slots).
 const PROBE_MASK: u32 = 0x0007_ffc0;
 const PROBE_SHIFT: u32 = 6;
-/// Bits 19..=29, both modes: the rig slot, `0` for none.
-const RIG_MASK: u32 = 0x3ff8_0000;
-const RIG_SHIFT: u32 = 19;
-/// The 11-bit rig field's slot count, slot 0 (none) included; `crate::rig_palette` sizes to it.
-pub const MAX_RIG_SLOTS: usize = 1 << 11;
+/// Bits 14..=29, both modes: the rig slot, a value under [`NO_RIG_SLOTS`] for none.
+const RIG_MASK: u32 = 0x3fff_c000;
+const RIG_SHIFT: u32 = 14;
+/// Rig field values that name no slot: what the top five bits of a slotless probe can read as.
+pub(crate) const NO_RIG_SLOTS: usize = 32;
+/// The length of every slot-keyed table, the [`NO_RIG_SLOTS`] included; mirrored by
+/// `wow_model.wgsl`. An armed unit takes about five slots.
+pub const MAX_RIG_SLOTS: usize = 1 << 13;
+/// The slots that can be held.
+pub const RIG_SLOT_CAPACITY: usize = MAX_RIG_SLOTS - NO_RIG_SLOTS;
 
 /// An interior-probe spawn tag for a rig-less part (the static-prop spawner): the slot, an opaque
 /// alpha and [`INTERIOR_FOG_BIT`] set. `apply_model_visibility` rewrites that bit every frame for
@@ -103,14 +110,19 @@ fn carried_alpha(tag: u32) -> u32 {
 /// Rewrites a tag as an interior-probe payload, keeping the rig and alpha fields: the classifier's
 /// Bake law. It leaves [`INTERIOR_FOG_BIT`] to [`with_interior_fog`]: standing indoors is not
 /// enough, the room must also be on the camera's `[0xca7f00]` chain.
+///
+/// Under a rig slot the tag names no probe: [`crate::rig_palette`] seats it with the slot.
 pub(crate) fn with_interior_probe(tag: u32, slot: u16) -> u32 {
-    (tag & RIG_MASK) | (u32::from(slot) << PROBE_SHIFT) | carried_alpha(tag)
+    match rig_of(tag) {
+        0 => (u32::from(slot) << PROBE_SHIFT) | carried_alpha(tag),
+        rig => rig_bits(rig) | carried_alpha(tag),
+    }
 }
 
 /// Rewrites a tag as a fresh exterior payload, keeping the rig and alpha fields: the classifier's
 /// outdoor reclaim, whose shade byte the shade writer restores later the same frame.
 pub(crate) fn with_exterior_reset(tag: u32) -> u32 {
-    (tag & RIG_MASK) | carried_alpha(tag)
+    rig_bits(rig_of(tag)) | carried_alpha(tag)
 }
 
 /// A spawned part's initial tag: its rig slot (`0` if unskinned) and starting alpha, the only two
@@ -121,19 +133,28 @@ pub fn spawn_tag(rig_slot: u16, alpha: f32) -> u32 {
 
 /// A spawn tag's rig field; slot `0`, no rig, is never allocated by [`crate::rig_palette`].
 pub fn rig_bits(slot: u16) -> u32 {
-    debug_assert!((slot as usize) < MAX_RIG_SLOTS);
+    debug_assert!(slot == 0 || (NO_RIG_SLOTS..MAX_RIG_SLOTS).contains(&(slot as usize)));
     u32::from(slot) << RIG_SHIFT
 }
 
 /// Read back a tag's rig field (`0` = not skinned).
 pub fn rig_of(tag: u32) -> u16 {
-    ((tag & RIG_MASK) >> RIG_SHIFT) as u16
+    match (tag & RIG_MASK) >> RIG_SHIFT {
+        field if (field as usize) < NO_RIG_SLOTS => 0,
+        slot => slot as u16,
+    }
 }
 
-/// Rewrites the rig field alone: the lazy-rig writer, the one exception to written-once, whose
-/// doodad slot arrives at its first draw-wake and leaves under table pressure.
-pub(crate) fn with_rig(tag: u32, slot: u16) -> u32 {
-    (tag & !RIG_MASK) | rig_bits(slot)
+/// Rewrites the rig field: the lazy-rig and rig-release writers, the exceptions to written-once,
+/// whose slot arrives at a wake and leaves under table pressure. `probe` is the part's interior
+/// probe slot while it is on that payload, which the tag names only without a rig slot.
+pub(crate) fn with_rig(tag: u32, slot: u16, probe: Option<u16>) -> u32 {
+    let kept = tag & !RIG_MASK;
+    match (probe, slot) {
+        (None, _) => kept | rig_bits(slot),
+        (Some(probe), 0) => (kept & !PROBE_MASK) | (u32::from(probe) << PROBE_SHIFT),
+        (Some(_), _) => (kept & !PROBE_MASK) | rig_bits(slot),
+    }
 }
 
 /// A fade alpha as tag bits; a zero or negative alpha writes `1` (1/63), since a `0` tag is the
@@ -212,13 +233,16 @@ pub fn describe(tag: u32) -> String {
         (false, true) => " fog",
         (false, false) => "",
     };
+    let rig = rig_of(tag);
+    let probe = match rig {
+        0 => ((tag & PROBE_MASK) >> PROBE_SHIFT).to_string(),
+        _ => "by rig".to_string(),
+    };
     // The raw masks, with no `ExteriorPayload` witness: printing both readings is the point.
     format!(
-        "{tag:#010x}{flags} α {:.3} shade {} / slot {} rig {}",
+        "{tag:#010x}{flags} α {:.3} shade {} / slot {probe} rig {rig}",
         alpha_of(tag),
         (tag & SHADE_MASK) >> SHADE_SHIFT,
-        (tag & PROBE_MASK) >> PROBE_SHIFT,
-        rig_of(tag),
     )
 }
 
@@ -255,7 +279,10 @@ mod tests {
         }
         assert_eq!(with_shade(alpha_bits(1.0), 255, ext()) & HIGHLIGHT_BIT, 0);
         assert_eq!(probe_bits(8191) & HIGHLIGHT_BIT, 0);
-        assert_eq!(rig_bits(2047) & HIGHLIGHT_BIT, 0);
+        assert_eq!(
+            rig_bits(8191) & (HIGHLIGHT_BIT | INTERIOR_FOG_BIT | ALPHA_MASK | SHADE_MASK),
+            0
+        );
         // Both field writers keep a set flag.
         assert_eq!(
             with_alpha(HIGHLIGHT_BIT | 0x3fff_ffff, 0.5) & HIGHLIGHT_BIT,
@@ -297,8 +324,8 @@ mod tests {
         assert_eq!((t & PROBE_MASK) >> PROBE_SHIFT, 6660); // the slot survives a fade
         assert_eq!(t & ALPHA_MASK, alpha_bits(0.25));
         assert_eq!(t & HIGHLIGHT_BIT, 0);
-        // The max slot leaves the rig field clear, and the fog flag is baked in.
-        assert_eq!(probe_bits(8191) & RIG_MASK, 0);
+        // No slot reads as a rig, and the fog flag is baked in.
+        assert!((0..8192).all(|probe| rig_of(probe_bits(probe)) == 0));
         assert_eq!(probe_bits(8191) & INTERIOR_FOG_BIT, INTERIOR_FOG_BIT);
     }
 
@@ -310,7 +337,6 @@ mod tests {
         assert_eq!(rig_of(with_shade(spawn, 200, ext())), 1000); // the ground-shade ramp (writer 5)
         let indoor = with_interior_probe(spawn, 4321); // the classifier's Bake law (writer 2)
         assert_eq!(rig_of(indoor), 1000);
-        assert_eq!((indoor & PROBE_MASK) >> PROBE_SHIFT, 4321);
         assert_eq!(
             indoor & INTERIOR_FOG_BIT,
             0,
@@ -318,12 +344,28 @@ mod tests {
         );
         let outdoor = with_exterior_reset(indoor); // …and its outdoor reclaim
         assert_eq!(rig_of(outdoor), 1000);
-        assert_eq!(outdoor & (PROBE_MASK | INTERIOR_FOG_BIT), 0);
+        assert_eq!(outdoor & (SHADE_MASK | INTERIOR_FOG_BIT), 0);
         assert_eq!(outdoor & ALPHA_MASK, ALPHA_MASK);
-        // Alpha and probe compose under the rig field.
-        let t = with_alpha(indoor, 0.5);
-        assert_eq!(rig_of(t), 1000);
-        assert_eq!((t & PROBE_MASK) >> PROBE_SHIFT, 4321);
+        assert_eq!(rig_of(with_alpha(indoor, 0.5)), 1000);
+    }
+
+    /// A slot taken or given back keeps every other field, and an indoor part's tag names its probe
+    /// only while it has no slot.
+    #[test]
+    fn a_probe_leaves_the_tag_with_a_rig_slot_and_returns_without_one() {
+        for probe in [0, 255, 4321, 8191] {
+            let lit = with_alpha(probe_bits(probe), 0.5);
+            for slot in [NO_RIG_SLOTS as u16, 2048, 8191] {
+                let rigged = with_rig(lit, slot, Some(probe));
+                assert_eq!(rig_of(rigged), slot);
+                assert_eq!(rigged & SHADE_MASK, 0);
+                assert_eq!(with_rig(rigged, 0, Some(probe)), lit);
+            }
+        }
+        let shaded = with_shade(alpha_bits(0.5), 200, ext());
+        let rigged = with_rig(shaded, 8191, None);
+        assert_eq!((rig_of(rigged), shade_of(rigged, ext())), (8191, 200));
+        assert_eq!(with_rig(rigged, 0, None), shaded);
     }
 
     #[test]
@@ -345,18 +387,17 @@ mod tests {
     fn a_law_rewrite_carries_the_fade_alpha() {
         let mid_ramp = alpha_bits(0.25);
         // Into the interior lane and back out again, at a quarter alpha the whole way.
-        let indoor = with_interior_probe(rig_bits(7) | mid_ramp, 1234);
+        let indoor = with_interior_probe(rig_bits(700) | mid_ramp, 1234);
         assert_eq!(
             indoor & ALPHA_MASK,
             mid_ramp,
             "the ramp survives the re-lane"
         );
-        assert_eq!((indoor & PROBE_MASK) >> PROBE_SHIFT, 1234);
-        assert_eq!(rig_of(indoor), 7);
+        assert_eq!(rig_of(indoor), 700);
         let outdoor = with_exterior_reset(indoor);
         assert_eq!(outdoor & ALPHA_MASK, mid_ramp, "and the reclaim too");
-        assert_eq!(rig_of(outdoor), 7);
-        assert_eq!(outdoor & (PROBE_MASK | INTERIOR_FOG_BIT), 0);
+        assert_eq!(rig_of(outdoor), 700);
+        assert_eq!(outdoor & (SHADE_MASK | INTERIOR_FOG_BIT), 0);
         // An opaque part's Bake payload is the spawn constructor's, less the fog flag.
         assert_eq!(
             with_interior_fog(with_interior_probe(alpha_bits(1.0), 1234), true),

@@ -58,8 +58,8 @@ impl WmoResidency {
 pub(crate) enum InteriorKind {
     /// A part with no bake variant: indoors it keeps the day/night matte at gain 1.0.
     Matte,
-    /// The footprint-MOCV bake: `material` is the prop-lane variant, which evaluates the SH probe
-    /// the `MeshTag` slot names, and `center` the M2 vertex-box centre (model-local), the fold's
+    /// The footprint-MOCV bake: `material` is the prop-lane variant, which evaluates the part's
+    /// SH probe ([`InteriorLit::probe`]), and `center` the M2 vertex-box centre (model-local), the fold's
     /// MOLR reference point.
     Bake {
         material: Handle<WowModelMaterial>,
@@ -205,10 +205,18 @@ pub struct InteriorLit {
 }
 
 impl InteriorLit {
-    /// On the Bake law: the tag carries the probe slot, so [`crate::entity_shade`] must not write
+    /// On the Bake law: the payload is a probe slot, so [`crate::entity_shade`] must not write
     /// the shade byte over it.
     pub(crate) fn is_bake(&self) -> bool {
         matches!(self.applied, Some(AppliedLaw::Bake(_)))
+    }
+
+    /// The probe slot of a part on the Bake law, whether its tag names it or its rig slot does.
+    pub(crate) fn probe(&self) -> Option<u16> {
+        match self.applied {
+            Some(AppliedLaw::Bake(slot)) => Some(slot),
+            _ => None,
+        }
     }
 
     /// The steady material for the current law, which the fade writers settle onto: the bake
@@ -232,6 +240,15 @@ impl InteriorLit {
             *material = b.clone();
         }
         self.steady_material()
+    }
+
+    /// A part already on the Bake law under a probe slot.
+    #[cfg(test)]
+    pub(crate) fn on_bake(probe: u16) -> Self {
+        Self {
+            applied: Some(AppliedLaw::Bake(probe)),
+            ..Self::new(InteriorKind::Matte, Handle::default())
+        }
     }
 
     pub(crate) fn new(kind: InteriorKind, exterior: Handle<WowModelMaterial>) -> Self {

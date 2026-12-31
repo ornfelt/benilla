@@ -68,10 +68,10 @@ Texture2DArray wow_light : register(t1);
 #define WOW_POINTS_BASE 21
 #define WOW_PROBES_BASE 533
 #define WOW_RIG_TABLE_BASE 57877
-#define WOW_RIG_TINT_BASE 58389
-#define WOW_RIG_ORIGIN_BASE 58901
-#define WOW_MATANIM_BASE 60949
-#define WOW_PALETTE_BASE 64021
+#define WOW_RIG_TINT_BASE 59925
+#define WOW_RIG_ORIGIN_BASE 61973
+#define WOW_MATANIM_BASE 70165
+#define WOW_PALETTE_BASE 76309
 
 vec4 light_row(int i)
 {
@@ -82,6 +82,22 @@ vec4 light_row(int i)
 #else
 	return wow_light.Load(int4(r & 255, r >> 8, layer, 0));
 #endif
+}
+
+// A tag's rig slot, 0 for none: a field value under 32 is the top of a slotless part's probe slot
+// (`rig_slot_of`, bits 14-29; `mesh_tag::NO_RIG_SLOTS`).
+int rig_slot_of(uint tag)
+{
+	uint field = (tag >> 14u) & 0xffffu;
+	return field < 32u ? 0 : int(field);
+}
+
+// A tag's interior SH-probe slot, on an interior-prop material (`probe_slot_of`): bits 6-18 without
+// a rig slot, else `rig_origin[slot].w`.
+int probe_slot_of(uint tag)
+{
+	int rig = rig_slot_of(tag);
+	return rig == 0 ? int((tag >> 6u) & 0x1fffu) : int(light_row(WOW_RIG_ORIGIN_BASE + rig).w);
 }
 
 // Zero-safe normalize (`wow_normalize`): an authored (0,0,0) normal lights by the SH DC term.
@@ -154,7 +170,7 @@ vec4 point_light_sum(vec3 P, vec3 N, vec3 anchor)
 // identity): the material colour, multiplying the light sum inside the clamp.
 vec3 body_tint(uint fade_tag)
 {
-	int rig_slot = int((fade_tag >> 19u) & 0x7ffu);
+	int rig_slot = rig_slot_of(fade_tag);
 	vec4 tint_row = light_row(WOW_RIG_TINT_BASE + (rig_slot >> 2));
 	int tint_lane = rig_slot & 3;
 	float tint_word = tint_lane == 0 ? tint_row.x : (tint_lane == 1 ? tint_row.y : (tint_lane == 2 ? tint_row.z : tint_row.w));
@@ -335,7 +351,7 @@ vs_output gfx_main(vs_input gfx_input)
 	{
 		// `wow_skin_model`: the four weighted bones' palette rows blended into `rig_from_local`,
 		// relative to `rig_origin[slot]`.
-		int slot = int((tag.x >> 19u) & 0x7ffu);
+		int slot = rig_slot_of(tag.x);
 		vec4 table = light_row(WOW_RIG_TABLE_BASE + (slot >> 2));
 		int lane = slot & 3;
 		int base = int(lane == 0 ? table.x : (lane == 1 ? table.y : (lane == 2 ? table.z : table.w)));
@@ -413,7 +429,7 @@ vs_output gfx_main(vs_input gfx_input)
 	}
 	// A merged blob bakes the probe slot per vertex; its tag carries only fog and alpha.
 	uint raw_tag = tag.x;
-	int probe_slot = merged_slot_on ? gfx_input.merged_slot : int(((raw_tag & 0x3fffffffu) >> 6u) & 0x1fffu);
+	int probe_slot = merged_slot_on ? gfx_input.merged_slot : probe_slot_of(raw_tag);
 	gfx_output.primary = vertex_light(world_normal, point_lit, gfx_input.color, probe_slot, raw_tag);
 	return gfx_output;
 }

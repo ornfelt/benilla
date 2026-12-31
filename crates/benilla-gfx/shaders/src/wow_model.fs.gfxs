@@ -47,9 +47,9 @@ sampler 2 2d stage1_texture
 // `tag.y` bits: 3 = `VERTEX_COLORS`, 6 = `WOW_MERGED_FADE`; `flags.x` = `WOW_WATER_CLIP` (the blend
 // pass). The light is the vertex stage's, interpolated in `primary`.
 
-#define WOW_RIG_TINT_BASE 58389
-#define WOW_MATANIM_BASE 60949
-#define WOW_WATER_CLIP_BASE 62997
+#define WOW_RIG_TINT_BASE 59925
+#define WOW_MATANIM_BASE 70165
+#define WOW_WATER_CLIP_BASE 72213
 
 // The M2 cutout alpha-test reference, 224/255 (`materials::VANILLA_ALPHA_KEY_REF`).
 #define VANILLA_ALPHA_KEY 0.8784314
@@ -65,6 +65,14 @@ vec4 light_row(int i)
 #else
 	return wow_light.Load(int4(r & 255, r >> 8, layer, 0));
 #endif
+}
+
+// A tag's rig slot, 0 for none: a field value under 32 is the top of a slotless part's probe slot
+// (`rig_slot_of`, bits 14-29; `mesh_tag::NO_RIG_SLOTS`).
+int rig_slot_of(uint tag)
+{
+	uint field = (tag >> 14u) & 0xffffu;
+	return field < 32u ? 0 : int(field);
 }
 
 vec4 sample_bias(vec2 uv, float bias)
@@ -150,7 +158,7 @@ fs_output gfx_main(fs_input gfx_input)
 	// plane keeps its half.
 	if (flags.x > 0.5)
 	{
-		int slot = int((tag.x >> 19u) & 0x7ffu);
+		int slot = rig_slot_of(tag.x);
 		vec4 pair = light_row(WOW_WATER_CLIP_BASE + (slot >> 1));
 		vec2 water_clip = (slot & 1) == 0 ? pair.xy : pair.zw;
 		if (water_clip.y != 0.0)
@@ -217,7 +225,8 @@ fs_output gfx_main(fs_input gfx_input)
 	}
 
 	// The MeshTag: bit 31 highlight, bit 30 interior fog; payload bits 0-5 the fade alpha (zero is
-	// opaque), 19-29 the rig slot, 6-13 the ground shade or, on an interior prop, 6-18 the probe.
+	// opaque), 14-29 the rig slot (under 32: none), 6-13 the ground shade or, on an interior prop
+	// without a rig slot, 6-18 the probe.
 	uint raw_tag = tag.x;
 	bool highlighted = (raw_tag & 0x80000000u) != 0u;
 	bool interior_fogged = (raw_tag & 0x40000000u) != 0u;
@@ -227,7 +236,7 @@ fs_output gfx_main(fs_input gfx_input)
 	if (merged_fade_on)
 		obj_fade = obj_fade * gfx_input.merged_fade;
 	// The body tint by rig slot (`rig_tint`, packed as rgb24 floats with -1 = identity).
-	int rig_slot = int((fade_tag >> 19u) & 0x7ffu);
+	int rig_slot = rig_slot_of(fade_tag);
 	vec4 tint_row = light_row(WOW_RIG_TINT_BASE + (rig_slot >> 2));
 	int tint_lane = rig_slot & 3;
 	float tint_word = tint_lane == 0 ? tint_row.x : (tint_lane == 1 ? tint_row.y : (tint_lane == 2 ? tint_row.z : tint_row.w));

@@ -6,6 +6,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::mesh::MeshTag;
 use bevy::prelude::*;
 
+use crate::mesh_tag::InteriorProbePayload;
 use crate::model_render::park::ParkedMesh;
 use crate::rig_palette::{RigPalettes, RigSkin};
 
@@ -14,7 +15,7 @@ use super::DoodadAnimHost;
 /// Reaping starts below this slot headroom: room for the eager lanes and a stream-in burst.
 pub(crate) const REAP_LOW_WATER: usize = 256;
 
-/// And below this many free bones, the same eighth of the table.
+/// And below this many free bones, about 130 bodies' worth.
 pub(crate) const REAP_LOW_BONES: u32 = 16_384;
 
 /// Demotions per frame under pressure: enough to outpace a stream-in without a one-frame spike.
@@ -50,6 +51,7 @@ pub(super) type TwinParts<'w, 's> = Query<
         Option<&'static mut ParkedMesh>,
         &'static mut MeshTag,
         &'static SkinnedTwin,
+        Option<&'static InteriorProbePayload>,
     ),
     Without<crate::terrain_stream::TerrainCell>,
 >;
@@ -57,7 +59,7 @@ pub(super) type TwinParts<'w, 's> = Query<
 /// Put a part on its skinned mesh and `slot`, or for slot 0 on its static one. The two go together:
 /// a skinned mesh under a slot given back draws in the pose of the slot's next owner.
 fn dress(parts: &mut TwinParts, part: Entity, slot: u16) {
-    let Ok((mesh, parked, mut tag, twin)) = parts.get_mut(part) else {
+    let Ok((mesh, parked, mut tag, twin, probe)) = parts.get_mut(part) else {
         return;
     };
     let want = if slot == 0 { &twin.stat } else { &twin.skinned };
@@ -67,7 +69,7 @@ fn dress(parts: &mut TwinParts, part: Entity, slot: u16) {
     if let Some(mut parked) = parked {
         parked.0 = want.clone();
     }
-    tag.0 = crate::mesh_tag::with_rig(tag.0, slot);
+    tag.0 = crate::mesh_tag::with_rig(tag.0, slot, probe.map(|p| p.0));
 }
 
 /// The wake edge: allocate the slot, seed its rows from the pose buffer, then swap the parts, so
@@ -348,7 +350,7 @@ mod tests {
         // Choke the table below the low-water mark.
         let _hoard: Vec<RigSkin> = {
             let mut palettes = app.world_mut().resource_mut::<RigPalettes>();
-            (0..(crate::mesh_tag::MAX_RIG_SLOTS - 1 - REAP_LOW_WATER))
+            (0..(crate::mesh_tag::RIG_SLOT_CAPACITY - REAP_LOW_WATER))
                 .filter_map(|_| RigSkin::allocate_bones(&mut palettes, 1, Handle::default()))
                 .collect()
         };
