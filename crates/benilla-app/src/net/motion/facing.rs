@@ -1,12 +1,12 @@
 //! Facing: resolving the wire's `MonsterMoveFacing`, and the unit display-facing smoother (the
 //! 1.12 client's `0x600cd0` goal chain and `+0xc98` box filter) with the turn-shuffle latch.
 //!
-//! A unit has a raw wire facing (`CMovement+0x1c`) and a display facing (`CGUnit+0xc94`) that the
-//! client turns every frame toward a goal from an ordered chain; two goals are local and never
-//! sent: squaring up on `UNIT_FIELD_TARGET`, and an NPC facing you while its window is open.
-//! `Transform.rotation` is the display facing; the raw one, the chain's fallback goal, which swings
-//! an NPC back when its window closes, is the mover's own ([`RemoteMotion::orientation`], read at
-//! `unit+0x9c4`, the embedded mover's `+0x1c`, by `0x600ce3`).
+//! A unit has three facings: its mover's raw one (`CMovement+0x1c`), which its path, its packets
+//! and its dead-reckoning write; the display facing (`CGUnit+0xc98`), which closes on a goal every
+//! frame, the raw facing or one of two local ones never sent, squaring up on `UNIT_FIELD_TARGET`
+//! and an NPC facing you while its window is open; and the body's (`+0xc94`), the display's but for
+//! a strafe's offset, which the model is drawn at. [`drive_display_facing`] alone turns the last
+//! two and writes the `Transform`'s rotation, for every unit but the one we steer.
 //! Deviation: the reference places collision and culling by the raw facing, ours follow the
 //! display facing, because a capsule and a sphere barely change under rotation.
 
@@ -15,12 +15,12 @@ use benilla_protocol::{EntityKind, MonsterMoveFacing};
 use bevy::prelude::*;
 
 use super::super::{ActiveMover, GuidIndex, NetEntity, ObjectStore, SelfPlayer};
-use super::{yaw_of, RemoteMotion, Spline};
+use super::{yaw_of, CreatureSwimming, RemoteMotion, Spline};
 
 /// The turn-shuffle latch's sign band, `[0x80c5c8]` = +1e-5 and `[0x80c5c4]` = -1e-5
 /// (`0x60843b`-`0x608473`), tested on the yaw the pump applied: above it latches bit `0x800`
-/// (ShuffleLeft 11), below it `0x1000` (ShuffleRight 12). Shared with the remote facing interp.
-pub(super) const TURN_LATCH_BAND: f32 = 1.0e-5;
+/// (ShuffleLeft 11), below it `0x1000` (ShuffleRight 12).
+const TURN_LATCH_BAND: f32 = 1.0e-5;
 
 /// `[0x8029d0]`, in radians, tested inclusively on the unfolded goal-minus-current delta
 /// (`600eb5`-`600ec0`); inside it the goal is taken verbatim and the ring resets.
@@ -44,62 +44,67 @@ const UNIT_FLAG_PLAYER_CONTROLLED: u32 = 0x8;
 /// (`600d98 test ch,0x20`); the name is ours, the tested bit is the reference's.
 const EMOTE_PERMITS_FACING: u32 = benilla_formats::EMOTE_FLAG_INTERACTION;
 
-/// A stationary unit's display-facing state, the client's `CGUnit+0xc98` goal and
-/// `+0xc9c..+0xca8` delta ring; present only while [`drive_display_facing`] governs the unit.
-///
-/// A sparse set: it comes and goes as a unit stops and moves, and as a table column each change
-/// would move its host to another table.
-#[derive(Component)]
-#[component(storage = "SparseSet")]
+/// A unit's facings between frames, for [`drive_display_facing`]. A create starts it over at the
+/// create's facing (`0x601020`, called at `0x5fbaa8` and `0x5fbd81`); nothing on a move does.
+#[derive(Component, Clone, Copy)]
 pub(crate) struct DisplayFacing {
     /// The raw facing of a unit with no mover state; one with it reads its mover's
-    /// ([`RemoteMotion::orientation`]).
-    wire: f32,
-    /// A zero head means the next pump takes the ring-fill leg.
+    /// ([`RemoteMotion::orientation`], as `0x600ce3` reads `unit+0x9c4`).
+    raw: f32,
+    /// The display facing, `+0xc98`.
+    shown: f32,
+    /// The body's, `+0xc94`.
+    body: f32,
+    /// The delta ring, `+0xc9c..+0xca8`; a zero head means the next pump takes the ring-fill leg.
     hist: [f32; 4],
 }
 
 impl DisplayFacing {
-    /// A unit's state with the raw facing `wire` and an empty ring, which the next pump turns the
-    /// display toward from wherever it stands.
-    pub(in crate::net) fn seeded(wire: f32) -> Self {
+    /// A unit shown at `shown` whose raw facing is `raw`, its ring empty.
+    pub(in crate::net) fn turning(shown: f32, raw: f32) -> Self {
+        let shown = shown.rem_euclid(std::f32::consts::TAU);
         Self {
-            wire,
+            raw,
+            shown,
+            body: shown,
             hist: [0.0; 4],
         }
+    }
+
+    /// The raw facing, what the unit's own packets carry.
+    pub(crate) fn raw(&self) -> f32 {
+        self.raw
+    }
+
+    pub(in crate::net) fn set_raw(&mut self, raw: f32) {
+        self.raw = raw;
+    }
+
+    /// Turns a rider with its deck by `turn`, the frame's; its raw facing is then `raw`. The
+    /// reference keeps both facings in the deck's frame and reads them through it (`0x600cb0`,
+    /// `0x607eb0`).
+    pub(crate) fn carry(&mut self, turn: f32, raw: f32) {
+        self.raw = raw;
+        self.shown = (self.shown + turn).rem_euclid(std::f32::consts::TAU);
+        self.body += turn;
     }
 }
 
 /// Sets the raw facing a unit's display turns to (`0x6198e0` into `CMovement+0x1c`), keeping the
-/// display and its ring: nothing on a move resets them (`0x601020` runs only at create and
-/// reactivate). A unit not yet governed starts with an empty ring.
-pub(in crate::net) fn set_raw_facing(commands: &mut Commands, e: Entity, wire: f32) {
+/// display and its ring. A unit with no state yet turns from `t`, where it is drawn.
+pub(in crate::net) fn set_raw_facing(commands: &mut Commands, e: Entity, t: &Transform, raw: f32) {
     commands
         .entity(e)
         .entry::<DisplayFacing>()
-        .and_modify(move |mut d| d.wire = wire)
-        .or_insert(DisplayFacing::seeded(wire));
+        .and_modify(move |mut d| d.raw = raw)
+        .or_insert(DisplayFacing::turning(yaw_of(t.rotation), raw));
 }
 
-/// Whether [`drive_display_facing`] turns this body's display facing: a unit, or a player whose
-/// `unit_flags` lack [`UNIT_FLAG_PLAYER_CONTROLLED`], which row 6 passes on to the target and
-/// interaction rows (`0x600df6`-`0x600e08`); not the body we steer, which shows its raw facing at
-/// once (`0x600d03`). Row 6 sends a player with the flag to its raw facing, which the reference
-/// still smooths (`0x608070`, skipped only for the unit the camera follows at `0x60805b`);
-/// benilla's smoother does not yet, so it shows at once.
-pub(in crate::net) fn smoothed(
-    kind: Option<EntityKind>,
-    unit_flags: u32,
-    active_mover: bool,
-) -> bool {
-    if active_mover {
-        return false;
-    }
-    match kind {
-        Some(EntityKind::Unit) => true,
-        Some(EntityKind::Player) => unit_flags & UNIT_FLAG_PLAYER_CONTROLLED == 0,
-        _ => false,
-    }
+/// Whether [`drive_display_facing`] turns this body: any unit, player or creature, but the one we
+/// steer, which shows its raw facing at once (`0x600d03`). The tick's own call (`0x608070`) skips
+/// the unit the camera follows (`0x60805b`), whose smoother the camera runs instead (`0x50f7a1`).
+pub(in crate::net) fn smoothed(kind: Option<EntityKind>, active_mover: bool) -> bool {
+    !active_mover && matches!(kind, Some(EntityKind::Unit | EntityKind::Player))
 }
 
 /// The signed yaw the facing pump applied this frame (positive turns left), the client's
@@ -210,46 +215,60 @@ fn filter_step(cur: f32, goal: f32, hist: &mut [f32; 4]) -> f32 {
     (cur + step * STEP_FRACTION).rem_euclid(TAU)
 }
 
-/// Turns every stationary unit toward the goal the client's `0x600cd0` chain picks, in its
-/// branch order (the order is the behaviour):
+/// Turns every unit's display facing toward the goal the client's `0x600cd0` chain picks, in its
+/// branch order (the order is the behaviour), then its body (`0x608075`-`0x608239`):
 ///
 /// | row | test | goal |
 /// |---|---|---|
 /// | 0 | the body we steer | excluded by [`ActiveMover`] |
-/// | 1 | moving: the mover's flags `& 0xf` (`0x600da5`), a path's or a relay's | raw, excluded: its [`Spline`] or its dead-reckoning shows it ([`moving`]) |
+/// | 1 | moving: the mover's flags `& 0xf` (`0x600da5`), a path's or a relay's ([`moving`]) | raw |
 /// | 2 | `standState != 0` | raw |
 /// | 3 | a state emote lacking [`EMOTE_PERMITS_FACING`] | raw |
 /// | 4 | [`UNIT_FLAG_STUNNED`] | raw |
 /// | 5 | the combat override `+0xc58 & 1` to `+0xcac` (writer `0x624f10`) | not built |
-/// | 6 | [`UNIT_FLAG_PLAYER_CONTROLLED`] and the player type bit (`0x600df6`-`0x600e08`) | raw, shown at once ([`smoothed`]) |
+/// | 6 | [`UNIT_FLAG_PLAYER_CONTROLLED`] and the player type bit (`0x600df6`-`0x600e08`) | raw |
 /// | 7 | `UNIT_FIELD_TARGET` is nonzero | bearing to that unit, or raw when it is not found |
 /// | 9 | this unit is the interaction NPC | bearing to the local player |
 /// | - | none of the above | raw |
 ///
 /// No range, line-of-sight, faction or alive test is on this path; the window's own range close
-/// is the only leash.
-#[allow(clippy::type_complexity)] // one Bevy system's full input set
+/// is the only leash. The body takes the display at once, its chase's clock `+0xcb0` stamped only
+/// for the unit we steer (`0x600d2b`), but for a strafe, which eases it to the side.
+///
+/// It runs once the movers and the decks have moved, as the reference's per-unit update follows
+/// its movement tick.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)] // one Bevy system's full input set
 pub(crate) fn drive_display_facing(
     mut commands: Commands,
     index: Res<GuidIndex>,
     // `Option<Res<_>>` throughout: a headless test mounts this system without the UI plugins.
+    time: Option<Res<Time<Real>>>,
     interact: Option<Res<crate::ui_session::InteractNpc>>,
     emotes: Option<Res<crate::sound::EmoteSounds>>,
-    candidates: Query<
-        (Entity, &NetEntity, &ObjectStore, Option<&RemoteMotion>),
-        (Without<Spline>, Without<ActiveMover>),
+    units: Query<
+        (
+            Entity,
+            &NetEntity,
+            &ObjectStore,
+            Option<&RemoteMotion>,
+            Option<&Spline>,
+            Has<CreatureSwimming>,
+        ),
+        Without<ActiveMover>,
     >,
     self_q: Query<Entity, With<SelfPlayer>>,
     mut transforms: Query<&mut Transform>,
     mut facings: Query<&mut DisplayFacing>,
-    // The latches this pump owns, a smoothed body's; any other's is its dead-reckoning's.
-    latched: Query<
-        (Entity, &NetEntity, Option<&ObjectStore>),
-        (With<FacingStep>, Without<ActiveMover>),
-    >,
-    // A unit that starts moving drops its state, so the next seed reads the pose it stops at.
-    governed: Query<(Entity, Has<Spline>, Option<&RemoteMotion>), With<DisplayFacing>>,
+    mut twists: Query<&mut crate::creature_anim::BodyTwist>,
+    latched: Query<Entity, (With<FacingStep>, Without<ActiveMover>)>,
+    // The body we steer keeps no state, so letting go of it starts from where it is drawn.
+    steered: Query<Entity, (With<DisplayFacing>, With<ActiveMover>)>,
 ) {
+    use crate::creature_anim::{
+        ease_strafe_yaw, move_flags, strafe_body_offset, swim_body_rotation, wrap_pi,
+    };
+    let now = std::time::Instant::now();
+    let dt = time.map_or(0.0, |t| t.delta_secs());
     let self_pos = self_q
         .iter()
         .next()
@@ -258,105 +277,160 @@ pub(crate) fn drive_display_facing(
     let interact_npc = interact.and_then(|r| r.0);
 
     // Collect goals first, then apply, so no transform is borrowed mutably while another is read.
-    // Each with its raw facing, the mover's (`0x600ce3`), when it has one.
-    let mut goals: Vec<(Entity, Option<f32>, GoalSource, Option<f32>)> = Vec::new();
-    for (e, net, store, motion) in &candidates {
-        let raw = motion.map(|m| m.orientation);
+    let mut goals: Vec<Turn> = Vec::new();
+    for (e, net, store, motion, spline, swimming) in &units {
+        if !smoothed(Some(net.kind), false) {
+            continue; // a GameObject sits at its authored facing
+        }
         let fields = &store.0;
-        if !smoothed(Some(net.kind), fields.unit_flags(), false) {
-            continue; // a GameObject sits at its authored facing; a player of row 6 shows its raw
-        }
-        if moving(false, motion) {
-            continue; // row 1
-        }
-        // Rows 2-4.
-        if fields.unit_stand_state() != 0
+        let flags = match (spline, motion) {
+            (Some(_), _) => move_flags::FORWARD,
+            (None, m) => m.map_or(0, |m| m.flags),
+        };
+        let mut turn = Turn {
+            e,
+            goal: None,
+            source: GoalSource::Raw,
+            raw: motion.map(|m| m.orientation),
+            // Swimming and dead units take no strafe offset (`0x60807e`, `0x60808f`).
+            offset: if flags & move_flags::SWIMMING != 0 || fields.unit_health() == Some(0) {
+                0.0
+            } else {
+                strafe_body_offset(flags)
+            },
+            tilt: match (spline, motion) {
+                (Some(s), _) => s.tilt(now, swimming),
+                (None, Some(m)) => swim_body_rotation(0.0, m.flags, m.pitch),
+                (None, None) => Quat::IDENTITY,
+            },
+            // `0x6083f9`-`0x608435`, and the turn keys, which pick the shuffle themselves
+            // (`0x608499`, `0x6084a9`).
+            shuffles: flags
+                & (move_flags::ANY_MOVE
+                    | move_flags::TURN_LEFT
+                    | move_flags::TURN_RIGHT
+                    | move_flags::FALLING
+                    | move_flags::SWIMMING)
+                == 0
+                && fields.unit_stand_state() == 0,
+        };
+        let player_controlled = matches!(net.kind, EntityKind::Player)
+            && fields.unit_flags() & UNIT_FLAG_PLAYER_CONTROLLED != 0;
+        // Rows 1 to 4, and 6.
+        let raw = moving(spline.is_some(), motion)
+            || fields.unit_stand_state() != 0
             || fields.unit_flags() & UNIT_FLAG_STUNNED != 0
+            || player_controlled
             || emote_suppresses_facing(fields.unit_emote_state(), |id| {
                 emotes.as_ref().and_then(|c| c.emote_flags(id))
-            })
-        {
-            goals.push((e, None, GoalSource::Raw, raw));
-            continue;
-        }
-        let Ok(unit_t) = transforms.get(e) else {
-            continue;
-        };
-        let unit_pos = bevy_to_wow(unit_t.translation);
-        // Row 7: a nonzero target is looked up (`0x600e18` → `0x600e4a` → `0x468460`), and one
-        // that is not found leaves the raw facing (`0x600e62` je `0x600ea5`); only a zero target
-        // goes on to row 9.
-        if let Some(g) = fields.unit_target() {
-            let found = index
-                .0
-                .get(&g)
-                .and_then(|&te| transforms.get(te).ok())
-                .map(|t| bevy_to_wow(t.translation));
-            let Some(at) = found else {
-                goals.push((e, None, GoalSource::Raw, raw));
+            });
+        if !raw {
+            let Ok(unit_t) = transforms.get(e) else {
                 continue;
             };
-            if let Some(goal) = bearing(unit_pos, at) {
-                goals.push((e, Some(goal), GoalSource::Target, raw));
-                continue;
+            let unit_pos = bevy_to_wow(unit_t.translation);
+            // Row 7: a nonzero target is looked up (`0x600e18` → `0x600e4a` → `0x468460`), and one
+            // that is not found leaves the raw facing (`0x600e62` je `0x600ea5`); only a zero
+            // target goes on to row 9, whose `InteractNpc` stands for the client's global
+            // `[0xb4e2d0]`, the open NPC window.
+            let (at, source) = match fields.unit_target() {
+                Some(g) => (
+                    index
+                        .0
+                        .get(&g)
+                        .and_then(|&te| transforms.get(te).ok())
+                        .map(|t| bevy_to_wow(t.translation)),
+                    GoalSource::Target,
+                ),
+                None => (
+                    self_pos.filter(|_| interact_npc == Some(e)),
+                    GoalSource::Interact,
+                ),
+            };
+            if let Some(goal) = at.and_then(|at| bearing(unit_pos, at)) {
+                (turn.goal, turn.source) = (Some(goal), source);
             }
         }
-        // Row 9: `InteractNpc` stands for the client's global `[0xb4e2d0]`, the open NPC window.
-        let facing_me = (interact_npc == Some(e))
-            .then_some(self_pos)
-            .flatten()
-            .and_then(|p| bearing(unit_pos, p));
-        match facing_me {
-            Some(goal) => goals.push((e, Some(goal), GoalSource::Interact, raw)),
-            None => goals.push((e, None, GoalSource::Raw, raw)),
-        }
+        goals.push(turn);
     }
 
     let mut stepping: bevy::ecs::entity::EntityHashSet = default();
-    for (e, goal, source, raw) in goals {
+    for turn in goals {
+        let e = turn.e;
         let Ok(mut tf) = transforms.get_mut(e) else {
             continue;
         };
-        let cur = yaw_of(tf.rotation).rem_euclid(std::f32::consts::TAU);
-        let Ok(mut state) = facings.get_mut(e) else {
-            // First frame governed: a clean ring (`0x601020`), the raw facing the mover's, else
-            // the facing the transform still holds.
-            commands.entity(e).insert(DisplayFacing {
-                wire: raw.unwrap_or(cur),
-                hist: [0.0; 4],
-            });
-            continue;
-        };
+        let mut held = facings.get_mut(e).ok();
+        let mut state = held.as_deref().copied().unwrap_or_else(|| {
+            let drawn = yaw_of(tf.rotation);
+            DisplayFacing::turning(drawn, drawn)
+        });
         // The raw facing is a goal, not a freeze: it swings an NPC back when its window closes,
-        // and turns a standing unit to a relayed or placed facing.
-        let goal = goal.or(raw).unwrap_or(state.wire);
-        let new = filter_step(cur, goal, &mut state.hist);
-        // Write only on change: a settled unit's `new` is bitwise the goal, so a standing crowd
+        // and turns a unit to a relayed, placed or walked facing.
+        state.raw = turn.raw.unwrap_or(state.raw);
+        let goal = turn.goal.unwrap_or(state.raw);
+        let (cur, was) = (state.shown, state.body);
+        state.shown = filter_step(cur, goal, &mut state.hist);
+        state.body = if turn.offset != 0.0 {
+            ease_strafe_yaw(was, state.shown, turn.offset, dt)
+        } else {
+            state.shown
+        };
+        // Write only on change: a settled unit's facing is bitwise the goal, so a standing crowd
         // stops tripping every downstream `Changed<Transform>` gate.
-        let rot = Quat::from_rotation_y(new);
+        let mut rot = Quat::from_rotation_y(state.body);
+        if turn.tilt != Quat::IDENTITY {
+            rot *= turn.tilt;
+        }
         if tf.rotation != rot {
             tf.rotation = rot;
         }
-        // The latch tests the yaw this pump applied (`0x607ed0`'s `param_2`, the increment
-        // written to `+0xc94`), not the gap left; folded because a pump may cross the wrap.
-        let step = crate::creature_anim::wrap_pi(new - cur);
-        if step.abs() > TURN_LATCH_BAND {
+        if let Ok(mut twist) = twists.get_mut(e) {
+            let gap = wrap_pi(state.shown - state.body);
+            if twist.yaw_gap != gap {
+                twist.yaw_gap = gap;
+            }
+        }
+        // The latch tests the yaw this pump turned the body by (`0x607ed0`'s `param_2`, the
+        // increment written to `+0xc94`), not the gap left; folded because a pump may cross the
+        // wrap.
+        let step = wrap_pi(state.body - was);
+        if turn.shuffles && step.abs() > TURN_LATCH_BAND {
             commands.entity(e).insert(FacingStep(step));
             stepping.insert(e);
         }
-        trace_face(e, source, goal, cur, new);
+        trace_face(e, turn.source, goal, cur, state.shown);
+        match &mut held {
+            Some(d) => **d = state,
+            None => {
+                commands.entity(e).insert(state);
+            }
+        }
     }
-    for (e, net, store) in &latched {
-        let flags = store.map_or(0, |s| s.0.unit_flags());
-        if smoothed(Some(net.kind), flags, false) && !stepping.contains(&e) {
+    for e in &latched {
+        if !stepping.contains(&e) {
             commands.entity(e).remove::<FacingStep>();
         }
     }
-    for (e, splined, motion) in &governed {
-        if moving(splined, motion) {
-            commands.entity(e).remove::<DisplayFacing>();
-        }
+    for e in &steered {
+        commands.entity(e).remove::<DisplayFacing>();
     }
+}
+
+/// One unit's turn this frame, as [`drive_display_facing`] picks it.
+struct Turn {
+    e: Entity,
+    /// The bearing a local goal gives; `None` for the raw facing.
+    goal: Option<f32>,
+    source: GoalSource,
+    /// The mover's facing, when the unit has mover state.
+    raw: Option<f32>,
+    /// The strafing body's offset from the display.
+    offset: f32,
+    /// A swim's or a flight's attitude, inside the yaw.
+    tilt: Quat,
+    /// Whether the body's turn shuffles its feet.
+    shuffles: bool,
 }
 
 /// Row 1 of [`drive_display_facing`]: the mover's flags have a direction bit (`0x600da5`, `test
@@ -881,6 +955,87 @@ mod tests {
         }
     }
 
+    fn drawn(app: &App, e: Entity) -> f32 {
+        yaw_of(app.world().entity(e).get::<Transform>().unwrap().rotation)
+    }
+
+    /// The smoother runs for every unit but the one we steer (`0x608070`), a player at its raw
+    /// goal (row 6) and a moving unit (row 1) as any: a new facing is closed on by halves.
+    #[test]
+    fn players_and_moving_units_turn_smoothly_too() {
+        use crate::creature_anim::move_flags::FORWARD;
+        use benilla_protocol::field::FIELD_UNIT_FLAGS;
+        for (kind, flags) in [
+            (EntityKind::Player, 0),
+            (EntityKind::Player, FORWARD),
+            (EntityKind::Unit, FORWARD),
+        ] {
+            let (mut app, unit) = body_with_a_mover(
+                kind,
+                &[(FIELD_UNIT_FLAGS, UNIT_FLAG_PLAYER_CONTROLLED)],
+                0.0,
+            );
+            app.update();
+            let mut rm = app.world_mut().get_mut::<RemoteMotion>(unit).unwrap();
+            (rm.orientation, rm.flags) = (1.0, flags);
+            app.update();
+            let first = drawn(&app, unit);
+            assert!(
+                (first - 0.5).abs() < 1.0e-5,
+                "{kind:?} {flags:#x}: half way, {first}"
+            );
+            for _ in 0..16 {
+                app.update();
+            }
+            let last = drawn(&app, unit);
+            assert!(
+                (last - 1.0).abs() < 1.0e-5,
+                "{kind:?} {flags:#x}: settled, {last}"
+            );
+        }
+    }
+
+    /// A strafing body eases to the side of its display, which stays on the raw facing, and the
+    /// spine twists back through the gap (`0x6080c2`-`0x6080f0`).
+    #[test]
+    fn a_strafing_body_eases_to_the_side_of_its_display() {
+        use crate::creature_anim::{move_flags::STRAFE_LEFT, BodyTwist};
+        let (mut app, unit) = body_with_a_mover(EntityKind::Player, &[], 1.0);
+        app.init_resource::<Time<Real>>();
+        app.world_mut()
+            .entity_mut(unit)
+            .insert(BodyTwist::new(None, None));
+        let mut rm = app.world_mut().get_mut::<RemoteMotion>(unit).unwrap();
+        (rm.orientation, rm.flags) = (1.0, STRAFE_LEFT);
+        for _ in 0..120 {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_millis(16));
+            app.update();
+        }
+        let side = drawn(&app, unit);
+        assert!(
+            (side - 1.0 - FRAC_PI_2).abs() < 1.0e-2,
+            "to the side: {side}"
+        );
+        let gap = app.world().get::<BodyTwist>(unit).unwrap().yaw_gap;
+        assert!((gap + FRAC_PI_2).abs() < 1.0e-2, "twisted back: {gap}");
+        // Standing, the body is on its display at once.
+        app.world_mut().get_mut::<RemoteMotion>(unit).unwrap().flags = 0;
+        app.update();
+        assert!((drawn(&app, unit) - 1.0).abs() < 1.0e-5);
+    }
+
+    /// A deck turns its rider's display with it, so a rider at rest aboard never lags the deck
+    /// (`0x600cb0` reads the facing through the transport).
+    #[test]
+    fn a_deck_carries_its_riders_display() {
+        let mut d = DisplayFacing::turning(1.0, 1.0);
+        d.carry(0.5, 1.5);
+        assert_eq!(filter_step(d.shown, d.raw, &mut d.hist), 1.5);
+        assert_eq!(d.body, 1.5);
+    }
+
     /// A path's end writes a smoothed creature's raw facing, which its display turns to over the
     /// next pumps (`0x600cd0`), not at once: its mover state standing, the pump keeps its state.
     #[test]
@@ -888,7 +1043,7 @@ mod tests {
         let (mut app, unit) = creature_with_a_mover(&[], 0.0);
         app.world_mut()
             .entity_mut(unit)
-            .insert(DisplayFacing::seeded(FRAC_PI_2));
+            .insert(DisplayFacing::turning(0.0, FRAC_PI_2));
         app.world_mut()
             .get_mut::<RemoteMotion>(unit)
             .unwrap()

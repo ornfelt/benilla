@@ -14,6 +14,7 @@
 #   tools/sync_gates.sh . --gates formats,assets                  # the parsers and the asset builders
 #   tools/sync_gates.sh ../benilla-gfx --gates world-gfx --clean   # benilla-world's lib on the gfx side
 #   tools/sync_gates.sh . --clean                               # delete the sync target dir afterwards
+#   tools/sync_gates.sh . --gates app-lib --filter 'game_plugins net::motion'   # only the tests those filters match
 #   tools/sync_gates.sh . --debug                               # print the equivalent bash, run nothing
 #
 # Gates (names case insensitive, comma separated):
@@ -26,6 +27,9 @@
 #   world      cargo test --locked --profile dev-fast -p benilla-world --lib
 #   world-gfx  the same with --features benilla-world/gfx (only where benilla-world has a gfx feature)
 # The default set is check, check-gfx where the gfx feature exists, and app-lib.
+#
+# --filter takes libtest name filters (space separated, a test runs when any one matches) and
+# passes them to every test gate; the build is the same, only fewer tests run.
 #
 # WOW_DATA is unset for the gates (the data-gated tests skip) unless --with-wow-data is given.
 # A test gate runs with its temp dir in its log dir, so trimmed-bevy's frame test leaves its built
@@ -64,6 +68,7 @@ log_dir=""
 clean=0
 debug=0
 with_wow_data=0
+filters=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -75,6 +80,7 @@ while [ $# -gt 0 ]; do
         -l|--log-dir) log_dir="$2"; shift 2 ;;
         --clean) clean=1; shift ;;
         --with-wow-data) with_wow_data=1; shift ;;
+        -f|--filter) filters="$2"; shift 2 ;;
         --debug) debug=1; shift ;;
         -h|--help) usage; exit $EXIT_OK ;;
         -*) err "unknown option: $1"; usage; exit $EXIT_USAGE ;;
@@ -106,12 +112,12 @@ gate_cmd() {
     case "$1" in
         check) echo "cargo check --locked --workspace --all-targets" ;;
         check-gfx) echo "cargo check --locked --workspace --all-targets --features benilla/gfx" ;;
-        app-lib) echo "cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=$test_threads" ;;
-        formats) echo "cargo test --locked --profile dev-fast -p benilla-formats" ;;
-        m2) echo "cargo test --locked --profile dev-fast -p benilla-m2" ;;
-        assets) echo "cargo test --locked --profile dev-fast -p benilla-assets" ;;
-        world) echo "cargo test --locked --profile dev-fast -p benilla-world --lib -- --test-threads=$test_threads" ;;
-        world-gfx) echo "cargo test --locked --profile dev-fast -p benilla-world --features benilla-world/gfx --lib -- --test-threads=$test_threads" ;;
+        app-lib) echo "cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=$test_threads${filters:+ $filters}" ;;
+        formats) echo "cargo test --locked --profile dev-fast -p benilla-formats${filters:+ -- $filters}" ;;
+        m2) echo "cargo test --locked --profile dev-fast -p benilla-m2${filters:+ -- $filters}" ;;
+        assets) echo "cargo test --locked --profile dev-fast -p benilla-assets${filters:+ -- $filters}" ;;
+        world) echo "cargo test --locked --profile dev-fast -p benilla-world --lib -- --test-threads=$test_threads${filters:+ $filters}" ;;
+        world-gfx) echo "cargo test --locked --profile dev-fast -p benilla-world --features benilla-world/gfx --lib -- --test-threads=$test_threads${filters:+ $filters}" ;;
         *) return 1 ;;
     esac
 }

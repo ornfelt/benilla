@@ -62,8 +62,7 @@ const BETWEEN_THE_DISPATCH_AND_THE_DRAIN: &[(&str, &[&str], &str)] = &[];
 /// held to its systems' access by the same test.
 #[rustfmt::skip]
 const AFTER_THE_PACKETS_IN_THE_REFERENCE: &[(&str, &[&str], &str)] = &[
-    ("::net::motion::facing::drive_display_facing", &["Commands net::motion::spline::Spline",
-        "Transform"],
+    ("::net::motion::facing::drive_display_facing", &["Transform"],
         "turns the units' models toward their facing; unit movement is \
          frame time, which the reference runs after the packets (`0x420d63` after `0x420d55`)"),
     ("::net::motion::spline::ground_clamp_creatures", &["Transform",
@@ -71,14 +70,14 @@ const AFTER_THE_PACKETS_IN_THE_REFERENCE: &[(&str, &[&str], &str)] = &[
         "settles the creatures on the ground, and a re-grounded mover's state with them; unit \
          movement is frame time, which the reference runs after the packets (`0x420d63` after \
          `0x420d55`)"),
-    ("::net::motion::remote::extrapolate_remote_units", &["Commands net::motion::spline::Spline",
-        "Transform", "net::motion::remote::RemoteMotion"],
+    ("::net::motion::remote::extrapolate_remote_units", &["Transform",
+        "net::motion::remote::RemoteMotion"],
         "dead-reckons the remote players between their packets in the movement tick (event 5's \
          `0x616800` → `0x615b10`), frame time, which the reference runs after the packets \
          (`0x420d63` after `0x420d55`); a due packet seats its unit in the handler \
          (`0x7c6420` at `0x618dfc`)"),
-    ("::net::motion::remote::extrapolate_riders", &["Commands net::motion::spline::Spline",
-        "Transform", "net::motion::remote::RemoteMotion"],
+    ("::net::motion::remote::extrapolate_riders", &["Transform",
+        "net::motion::remote::RemoteMotion"],
         "dead-reckons the remote players aboard a transport in the same tick, once it has moved \
          the decks (`0x616820`, then `0x61683b`)"),
     ("::transport::compose_riders", &["Commands net::Embodied", "Transform",

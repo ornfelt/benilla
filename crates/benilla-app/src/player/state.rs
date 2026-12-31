@@ -23,7 +23,7 @@ pub(super) const MOUSELOOK_PITCH_CLAMP: f32 = 1.553_343;
 /// the third gate of the trace-mask arm `0x6315f0`); aiming lower sinks a water-walker in.
 pub(crate) const WATER_WALK_PITCH_FLOOR: f32 = -0.645_771_8;
 /// Turn-rate scale while translating or falling (`flags & 0x200f`).
-pub(super) const TURN_RATE_MOVING: f32 = 0.75;
+pub(crate) const TURN_RATE_MOVING: f32 = 0.75;
 
 /// Once steering stops, the rendered body closes on the aim at `turnRate × 8` rad/s, clamped to the
 /// gap (`0x607ed0`); while steering, only the 90° ceiling moves it (`0x60818a`-`0x6081bf`).

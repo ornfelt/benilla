@@ -712,6 +712,7 @@ fn compose_riders(
             &mut Transform,
             Option<&mut crate::net::RemoteMotion>,
             Has<crate::net::Spline>,
+            Option<&mut crate::net::DisplayFacing>,
         ),
         (Without<Transport>, Without<crate::net::Embodied>),
     >,
@@ -720,7 +721,7 @@ fn compose_riders(
     mut last_poses: Local<HashMap<Entity, Transform>>,
 ) {
     use benilla_assets::coords::bevy_to_wow;
-    for (e, mut rider, mut transform, motion, on_spline) in &mut riders {
+    for (e, mut rider, mut transform, motion, on_spline, display) in &mut riders {
         let Some(&boat_entity) = guid_index.0.get(&rider.transport_guid) else {
             continue;
         };
@@ -752,16 +753,20 @@ fn compose_riders(
             );
         }
         transform.translation = at;
+        // The deck turns the display with it, whatever turn or strafe is under way, and the unit's
+        // own turn on it is the smoother's ([`crate::net::drive_display_facing`]).
+        match display {
+            Some(mut d) => {
+                let yaw_of = |t: &Transform| t.rotation.to_euler(EulerRot::YXZ).0;
+                let turn = last_poses
+                    .get(&boat_entity)
+                    .map_or(0.0, |last| yaw_of(boat) - yaw_of(last));
+                d.carry(turn, yaw);
+            }
+            None => transform.rotation = Quat::from_rotation_y(yaw),
+        }
         let Some(mut rm) = motion else {
-            transform.rotation = Quat::from_rotation_y(yaw);
             continue;
-        };
-        // The deck turns the display as it stands, a strafe's offset, a swim's pitch or a turn
-        // under way with it; a path's rider shows its path's facing.
-        transform.rotation = if on_spline {
-            Quat::from_rotation_y(yaw)
-        } else {
-            (Quat::from_rotation_y(yaw - rm.orientation) * transform.rotation).normalize()
         };
         rm.orientation = yaw;
         match stopped {
@@ -1002,7 +1007,7 @@ mod tests {
 
     /// A deck over a flat floor at height 0, its yaw a quarter turn, with the rider `rm` at `local`
     /// on it facing the deck's `facing`, run `frames` of 16 ms, the deck moved by `slide` and turned
-    /// by `turn` before each, its model in if `loaded`, a standing one a creature: the rider's deck-local position each frame, its mover state and pose
+    /// by `turn` before each, its model in if `loaded`: the rider's deck-local position each frame, its mover state and pose
     /// at the end, and the landings reported.
     #[allow(clippy::type_complexity)] // one harness's findings
     fn rider_steps(
@@ -1064,7 +1069,6 @@ mod tests {
         app.insert_resource(crate::net::GuidIndex([(DECK, deck)].into_iter().collect()));
         app.update();
         let (at, yaw) = on_deck(&pose, local, facing);
-        let standing = rm.flags == 0;
         rm.wow_pos = bevy_to_wow(at);
         rm.orientation = yaw;
         if let Some(f) = rm.fall_start.as_mut() {
@@ -1096,15 +1100,14 @@ mod tests {
                 crate::entities::CollisionHeight(2.0),
             ))
             .id();
-        if standing {
-            app.world_mut()
-                .entity_mut(rider)
-                .insert(crate::net::NetEntity {
-                    kind: benilla_protocol::EntityKind::Unit,
-                    display_id: None,
-                    scale: 1.0,
-                });
-        }
+        app.world_mut().entity_mut(rider).insert((
+            crate::net::NetEntity {
+                kind: benilla_protocol::EntityKind::Unit,
+                display_id: None,
+                scale: 1.0,
+            },
+            crate::net::ObjectStore::default(),
+        ));
         app.add_systems(
             Update,
             (
@@ -1115,6 +1118,7 @@ mod tests {
                 },
                 compose_riders,
                 crate::net::extrapolate_riders,
+                crate::net::drive_display_facing,
             )
                 .chain(),
         );
