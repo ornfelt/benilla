@@ -22,7 +22,6 @@ pub(super) const INERT: &[Registered] = &[
     // ── The camera block ─────────────────────────────────────────────────────────────────────
     same("cameraFoVSmoothSpeed", "0.5").checked(benilla_ui::script::check_camera_rate), // 0x50b87f
     same("cameraHeightIgnoreStandState", "0"),                                          // 0x50bd83
-    same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay), // 0x50b8e8
     same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bf18
     same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bef5
     same("cameraSmoothPitch", "0"),                                                      // 0x50ba55
@@ -178,7 +177,6 @@ pub(super) const INERT: &[Registered] = &[
     same("mapObjOverbright", "1"),          // 0x6886c6
     same("mapShadows", "1"),                // 0x6884fe
     same("MaxLights", "4").checked(benilla_ui::script::check_max_lights), // 0x688596
-    same("mouseInvertYaw", "0"),            // 0x50b72d
     same("ObjectSelectionCircle", "1"),     // 0x6146ec
     same("occlusion", "1"),                 // 0x6888da
     same("particleDensity", "1.0").checked(benilla_ui::script::check_particle_density), // 0x688738

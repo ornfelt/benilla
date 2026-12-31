@@ -493,6 +493,8 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // The default is that string; Deviation: here the dial multiplies the camera's own rate, because
     // benilla does not change the OS pointer speed, a system-wide setting.
     same("mousespeed", "1.0"),
+    // `mouseInvertYaw` (`0x50b72d`, read at `0x50ff7b`): the pitch invert's twin, with no box.
+    same("mouseInvertYaw", "0"),
     // The zoom-out limit is `cameraDistanceMax × cameraDistanceMaxFactor`, held to [0, 50]
     // (`0x5112d6`). `cameraDistanceMax` (`0x50beb2`, default `0x84fbd0`) has no panel row; its
     // validator `0x50b310` refuses a value outside [0, 50]. The factor is MAX_FOLLOW_DIST
@@ -589,6 +591,8 @@ pub(crate) const REGISTERED: &[Registered] = &[
     // The pitch bias's ease-back once the pivot lets go, deg/s (`[0xbe0fc8]`; `0x512a50` divides
     // |Δ| by rate · π/180 for the duration); no panel row.
     same("cameraTargetSmoothSpeed", "90.0").checked(benilla_ui::script::check_camera_rate),
+    // The framing pivot's glide, yd/s (`0x50b8e8`, read at `0x51274e`), `0x50c040`.
+    same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay),
     // `cameraWaterCollision` `[0xbe1088]` "1" (`0x50bd63`, `0x82e748`): one register, two consumers
     // that must ship together. `0x50e5ec` builds it; its `0xf0000` nibble joins the trace mask of
     // all three `0x50e570` queries (reaching `0x69cc13`), and `0x50e629` tests it to lift the sweep

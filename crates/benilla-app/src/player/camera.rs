@@ -81,6 +81,7 @@ pub(crate) fn on_cvar(
     let v = ev.num();
     match ev.key().as_str() {
         "mouseinvertpitch" => look.invert_pitch = v != 0.0,
+        "mouseinvertyaw" => look.invert_yaw = ev.flag(),
         "mousespeed" => {
             look.sensitivity = v.clamp(*MOUSE_SPEED_RANGE.start(), *MOUSE_SPEED_RANGE.end());
         }
@@ -140,11 +141,12 @@ const LOOK_YAW_PER_SPEED: f32 = LOOK_SENSITIVITY / 180.0;
 const LOOK_PITCH_PER_SPEED: f32 = LOOK_SENSITIVITY / 90.0;
 
 /// The mouse-look knobs. `invert_pitch` is 1.12's `mouseInvertPitch` checkbox
-/// (`UIOptionsFrame.lua:4`); `sensitivity` is `mousespeed`, scaling both the rotation and the click
+/// (`UIOptionsFrame.lua:4`) and `invert_yaw` its `mouseInvertYaw`, which has none; `sensitivity` is `mousespeed`, scaling both the rotation and the click
 /// travel budget, as the reference's OS pointer speed scales the delta upstream of both.
 #[derive(Resource, Clone, Copy)]
 pub(crate) struct LookConfig {
     pub(crate) invert_pitch: bool,
+    pub(crate) invert_yaw: bool,
     pub(crate) sensitivity: f32,
     /// `cameraYawMoveSpeed`, the MOUSE_LOOK_SPEED slider (90 to 270 by 10).
     pub(crate) yaw_speed: f32,
@@ -157,6 +159,7 @@ impl Default for LookConfig {
     fn default() -> Self {
         Self {
             invert_pitch: false,
+            invert_yaw: false,
             sensitivity: 1.0,
             // The reference's defaults; at these both axes land exactly on `LOOK_SENSITIVITY`.
             yaw_speed: 180.0,
@@ -174,6 +177,16 @@ impl LookConfig {
     /// Radians of pitch per raw mouse unit: its own CVar and the law's divisor 600.
     pub(super) fn pitch_rate(self) -> f32 {
         self.pitch_speed * LOOK_PITCH_PER_SPEED * self.sensitivity
+    }
+
+    /// The yaw and pitch steps `motion` asks for: each axis's own invert CVar flips its sign alone
+    /// (`0x50ff3b`-`0x50ff8f`).
+    fn turn(self, motion: Vec2) -> (f32, f32) {
+        let sign = |inverted: bool| if inverted { 1.0 } else { -1.0 };
+        (
+            sign(self.invert_yaw) * motion.x * self.yaw_rate(),
+            sign(self.invert_pitch) * motion.y * self.pitch_rate(),
+        )
     }
 
     /// The camera travel `motion` charges an armed click (`0x514400`), per axis: the rotation it
@@ -616,7 +629,7 @@ pub(crate) fn head_height(pivot: Option<&CameraPivot>, scale: f32) -> f32 {
 
 /// `cameraHeightSmoothSpeed`, default 1.2 yd/s: a move lasts `|Δh| / this`
 /// (`0x51276c`/`0x512777`), an average rate, with no duration clamp.
-const CAM_PIVOT_SMOOTH_SPEED: f32 = 1.2;
+pub(super) const CAM_PIVOT_SMOOTH_SPEED: f32 = 1.2;
 /// The framing pivot's height channel, a [`SmoothChannel`]: the reference's live `cam+0xfc`
 /// chasing `cam+0x1c8`, armed by `0x5126b0` → `0x512790`, stepped in `0x50f160`
 /// (`[0x50f36a, 0x50f417)`). It glides both ways: `max(target, live)` (`0x50e5a9`) only seeds the
@@ -631,13 +644,14 @@ pub(super) struct PivotGlide {
 }
 
 impl PivotGlide {
-    /// Arm with this frame's target (`None` holds), step, and return the height. Called every
+    /// Arm with this frame's target (`None` holds) at `speed`, `cameraHeightSmoothSpeed` read at
+    /// the arm alone (`0x51274e`), step, and return the height. Called every
     /// frame, as `0x50f880` is from the driver tail `0x50f011`; the armer's epsilon makes a steady
     /// target a no-op.
-    pub(super) fn advance(&mut self, target: Option<f32>, dt: f32) -> f32 {
+    pub(super) fn advance(&mut self, target: Option<f32>, speed: f32, dt: f32) -> f32 {
         if let Some(target) = target {
             if self.seeded {
-                self.channel.arm(&Arm::at(target, CAM_PIVOT_SMOOTH_SPEED));
+                self.channel.arm(&Arm::at(target, speed));
             } else {
                 self.seeded = true;
                 self.channel.snap(target);
@@ -1359,7 +1373,6 @@ pub(super) fn run_look_session(
     // The armed click accumulates the rotation the press asked for, charged before the pitch
     // clamp: the reference accumulates raw motion, so a drag pinned at the pitch limit still spends
     // budget.
-    let (yaw_rate, pitch_rate) = (look_cfg.yaw_rate(), look_cfg.pitch_rate());
     let (yaw, pitch) = look_cfg.click_travel(motion);
     arm.add_travel(yaw, pitch);
 
@@ -1436,22 +1449,14 @@ pub(super) fn run_look_session(
     // Look rotation; a right-drag also turns the character.
     let mut handed = false;
     if rig.look.is_some() {
-        let delta = motion;
         // A mouse turn sets mode bit 6 (`0x50fee9`).
-        rig.view_moved |= delta != Vec2::ZERO;
-        let d_yaw = -delta.x * yaw_rate;
+        rig.view_moved |= motion != Vec2::ZERO;
+        let (d_yaw, d_pitch) = look_cfg.turn(motion);
         // The step is wrapped with the yaw (`0x50d720` → `0x455b30`): an angle that only
         // accumulates loses the resolution the body's turn chase settles on.
         cam.yaw = wrap_pi(cam.yaw + d_yaw);
-        // `mouseInvertPitch` flips only the pitch axis.
-        let dy = if look_cfg.invert_pitch {
-            -delta.y
-        } else {
-            delta.y
-        };
         // The pivot's fork (`0x50fee0`): a pinned camera looking level or up, dragged mostly
         // vertically, spends the delta on the pitch bias; `None` means the integrator does not run.
-        let d_pitch = -dy * pitch_rate;
         if let Some(d_pitch) = rig.smart_pivot.route_pitch(
             d_pitch,
             d_yaw,
@@ -1584,11 +1589,13 @@ pub(super) fn seat_on_subject(
         Some(v) => (v.feet, v.sweep_origin()),
         None => (feet, head),
     };
-    // The framing height is the channel's, easing to the target over `|Δh| / 1.2` s
-    // (`0x50f160`); a far-sight subject feeds the same channel.
-    let live_pivot = rig
-        .pivot
-        .advance(view.remote.map(|v| v.pivot_height).or(body_pivot), dt);
+    // The framing height is the channel's, easing to the target over `|Δh|` at
+    // `cameraHeightSmoothSpeed` (`0x50f160`); a far-sight subject feeds the same channel.
+    let live_pivot = rig.pivot.advance(
+        view.remote.map(|v| v.pivot_height).or(body_pivot),
+        dynamics.options.height_smooth_speed,
+        dt,
+    );
     // `cameraWaterCollision`'s pivot corridor (`super::camera_water`), classified against the
     // channel's target (`[cam+0x1c8]`), as the reference does. `headroom` is 1.0: the reference's
     // vertical head-room probe (`0x50e6bd`) is not built, so a low ceiling keeps the full reach.
@@ -2154,7 +2161,7 @@ mod tests {
     fn glide_run(g: &mut PivotGlide, target: Option<f32>, secs: f32) -> Vec<f32> {
         let dt = 1.0 / 60.0;
         (0..(secs / dt).round() as usize)
-            .map(|_| g.advance(target, dt))
+            .map(|_| g.advance(target, CAM_PIVOT_SMOOTH_SPEED, dt))
             .collect()
     }
 
@@ -2166,7 +2173,7 @@ mod tests {
         let (tauren, cat) = (2.4659_f32, 1.0552_f32);
         let mut g = PivotGlide::default();
         assert_eq!(
-            g.advance(Some(tauren), 1.0 / 60.0),
+            g.advance(Some(tauren), CAM_PIVOT_SMOOTH_SPEED, 1.0 / 60.0),
             tauren,
             "the first arm snaps"
         );
@@ -2197,12 +2204,40 @@ mod tests {
         }
     }
 
+    /// `cameraHeightSmoothSpeed` is the glide's speed, read as it arms: a change mid-glide waits for
+    /// the next one (`0x51274e`).
+    #[test]
+    fn the_pivot_glides_at_its_cvars_speed() {
+        let mut g = PivotGlide::default();
+        g.advance(Some(1.0), 0.6, 0.0);
+        g.advance(Some(2.2), 0.6, 0.0);
+        let half = g.advance(Some(2.2), 9.0, 1.0);
+        assert!((half - 1.6).abs() < 1.0e-4, "halfway through 2 s: {half}");
+        let there = g.advance(Some(2.2), 9.0, 1.1);
+        assert!((there - 2.2).abs() < 1.0e-4, "{there}");
+    }
+
+    /// Each invert CVar flips its own axis.
+    #[test]
+    fn the_mouses_two_axes_invert_apart() {
+        let motion = Vec2::new(10.0, 20.0);
+        let mut look = LookConfig::default();
+        let (yaw, pitch) = look.turn(motion);
+        assert!(yaw < 0.0 && pitch < 0.0, "right and down: {yaw} {pitch}");
+        look.invert_yaw = true;
+        assert_eq!(look.turn(motion), (-yaw, pitch));
+        look.invert_pitch = true;
+        assert_eq!(look.turn(motion), (-yaw, -pitch));
+        look.invert_yaw = false;
+        assert_eq!(look.turn(motion), (yaw, -pitch));
+    }
+
     /// A model not yet resolved holds the channel (the reference skips the camera update while the
     /// preset is stale, `0x50e907`), so a display swap is a hold, then one glide.
     #[test]
     fn a_body_with_no_model_holds_the_pivot_instead_of_re_aiming_it() {
         let mut g = PivotGlide::default();
-        g.advance(Some(2.4659), 1.0 / 60.0);
+        g.advance(Some(2.4659), CAM_PIVOT_SMOOTH_SPEED, 1.0 / 60.0);
         let held = glide_run(&mut g, None, 0.5);
         assert!(
             held.iter().all(|h| *h == 2.4659),
@@ -2217,7 +2252,7 @@ mod tests {
     #[test]
     fn re_arming_the_same_target_every_frame_does_not_stretch_the_glide() {
         let mut g = PivotGlide::default();
-        g.advance(Some(1.0), 1.0 / 60.0);
+        g.advance(Some(1.0), CAM_PIVOT_SMOOTH_SPEED, 1.0 / 60.0);
         let frames = glide_run(&mut g, Some(2.2), 2.0);
         assert!(
             (frames.last().copied().unwrap() - 2.2).abs() < CHANNEL_EPS,

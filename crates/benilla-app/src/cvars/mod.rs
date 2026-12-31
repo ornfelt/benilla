@@ -1496,6 +1496,7 @@ mod tests {
             d["mouseInvertPitch"] != 0.0,
             LookConfig::default().invert_pitch
         );
+        assert_eq!(d["mouseInvertYaw"] != 0.0, LookConfig::default().invert_yaw);
         assert_eq!(d["mousespeed"], LookConfig::default().sensitivity);
         assert_eq!(d["cameraDistanceMax"], ZoomLimit::default().distance_max());
         assert_eq!(d["cameraDistanceMaxFactor"], ZoomLimit::default().factor());
@@ -1554,6 +1555,10 @@ mod tests {
              PlayerGuild \"1\", PlayerPVPTitle \"1\""
         );
         let camera_opts = crate::player::camera_dynamics::CameraOptions::default();
+        assert_eq!(
+            d["cameraHeightSmoothSpeed"],
+            camera_opts.height_smooth_speed
+        );
         assert_eq!(d["cameraPivot"] != 0.0, camera_opts.pivot);
         assert!(camera_opts.pivot, "the binary registers cameraPivot \"1\"");
         assert_eq!(
@@ -1833,6 +1838,8 @@ mod tests {
         assert_eq!(res::<crate::target::TabRange>(&app).0, 20.0);
         apply(&mut app, "MouseInvertPitch", "1");
         assert!(res::<LookConfig>(&app).invert_pitch);
+        apply(&mut app, "mouseInvertYaw", "1");
+        assert!(res::<LookConfig>(&app).invert_yaw);
         apply(&mut app, "mousespeed", "1.4");
         assert_eq!(res::<LookConfig>(&app).sensitivity, 1.4);
         apply(&mut app, "mousespeed", "9");
@@ -1888,6 +1895,9 @@ mod tests {
         assert!(res::<FollowConfig>(&app).custom_view_smoothing);
         apply(&mut app, "cameraCustomViewSmoothing", "0");
         assert!(!res::<FollowConfig>(&app).custom_view_smoothing);
+        apply(&mut app, "cameraHeightSmoothSpeed", "3");
+        let options = res::<crate::player::camera_dynamics::CameraOptions>(&app);
+        assert_eq!(options.height_smooth_speed, 3.0);
         // The distance axis's speed reaches the zoom (`0x5113d9`).
         apply(&mut app, "cameraDistanceMoveSpeed", "20");
         assert_eq!(res::<ZoomLimit>(&app).move_speed, 20.0);
