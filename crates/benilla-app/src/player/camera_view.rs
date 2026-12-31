@@ -293,6 +293,25 @@ impl ViewBlend {
         }
     }
 
+    /// The pitch's arm on a return's edge, from the camera's `live` pitch: a flight already going
+    /// there under the same delay and factor goes on. The duration in flight, `None` already there.
+    pub(super) fn arm_pitch(&mut self, live: f32, arm: &Arm) -> Option<f32> {
+        if self.pitch.in_flight() {
+            self.pitch.shift(live - self.pitch.live());
+        } else {
+            self.pitch.snap(live);
+        }
+        match self.pitch.arm(arm) {
+            Armed::Started | Armed::Already => self.pitch.duration(),
+            Armed::AtRest => None,
+        }
+    }
+
+    /// The pitch flight's duration alone.
+    pub(super) fn set_pitch_duration(&mut self, duration: f32) {
+        self.pitch.set_duration(duration);
+    }
+
     /// The shared duration, on whichever of the two is armed (`0x51328d`, `0x513297`).
     fn set_duration(&mut self, duration: f32) {
         self.distance.set_duration(duration);

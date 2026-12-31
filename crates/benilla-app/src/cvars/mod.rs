@@ -1517,6 +1517,11 @@ mod tests {
             assert_eq!(d[name], value, "{name}");
         }
         assert_eq!(d["cameraSmoothYaw"] != 0.0, follow.smooth_yaw);
+        assert_eq!(d["cameraSmoothPitch"] != 0.0, follow.smooth_pitch);
+        assert_eq!(
+            (d["cameraPitchSmoothMin"], d["cameraPitchSmoothMax"]),
+            follow.pitch_band
+        );
         assert_eq!(d["cameraYawSmoothSpeed"], follow.yaw_speed);
         assert_eq!(d["cameraPitchSmoothSpeed"], follow.pitch_speed);
         assert_eq!(d["cameraDistanceSmoothSpeed"], follow.distance_speed);
@@ -1885,6 +1890,11 @@ mod tests {
         // The return's switch and rows, by the names an addon writes.
         apply(&mut app, "cameraSmoothYaw", "0");
         assert!(!res::<FollowConfig>(&app).smooth_yaw);
+        apply(&mut app, "cameraSmoothPitch", "1");
+        assert!(res::<FollowConfig>(&app).smooth_pitch);
+        apply(&mut app, "cameraPitchSmoothMin", "5");
+        apply(&mut app, "cameraPitchSmoothMax", "40");
+        assert_eq!(res::<FollowConfig>(&app).pitch_band, (5.0, 40.0));
         for (i, (name, _)) in FollowConfig::default().rows.named().iter().enumerate() {
             apply(&mut app, name, &format!("{}.5", i + 20));
             let now = res::<FollowConfig>(&app).rows.named();
@@ -2543,7 +2553,7 @@ mod tests {
         );
     }
 
-    /// A reference CVar nothing here reads (`cameraSmoothPitch`, `0x50ba55`) is found by Lua's lookup, so `SetCVar` neither raises nor warns; it persists as
+    /// A reference CVar nothing here reads (`cameraHeightIgnoreStandState`, `0x50bd83`) is found by Lua's lookup, so `SetCVar` neither raises nor warns; it persists as
     /// a diff like any row, and its flag-bit1 neighbour stays latched.
     #[test]
     fn a_reference_cvar_nothing_reads_is_settable_and_persists_as_a_diff() {
@@ -2551,17 +2561,19 @@ mod tests {
         let mut script = UiScript::new().expect("VM");
         script.seed_cvars(cvars.vm_seed());
         script
-            .run(r#"SetCVar("cameraSmoothPitch", "1") SetCVar("SoundOutputSystem", "1")"#)
+            .run(
+                r#"SetCVar("cameraHeightIgnoreStandState", "1") SetCVar("SoundOutputSystem", "1")"#,
+            )
             .expect("both names are the reference's registered ones");
         assert_eq!(
             script
-                .eval::<String>(r#"return GetCVarDefault("cameraSmoothPitch")"#)
+                .eval::<String>(r#"return GetCVarDefault("cameraHeightIgnoreStandState")"#)
                 .unwrap(),
             "0"
         );
         assert_eq!(
             script
-                .eval::<String>(r#"return GetCVar("cameraSmoothPitch")"#)
+                .eval::<String>(r#"return GetCVar("cameraHeightIgnoreStandState")"#)
                 .unwrap(),
             "1"
         );
@@ -2577,7 +2589,10 @@ mod tests {
             cvars.set_from_vm(&name, &value);
         }
         let out = cvars.compose();
-        assert_eq!(out.get("cameraSmoothPitch").map(String::as_str), Some("1"));
+        assert_eq!(
+            out.get("cameraHeightIgnoreStandState").map(String::as_str),
+            Some("1")
+        );
         assert_eq!(
             cvars.get("SoundOutputSystem"),
             Some("-1"),
@@ -2588,8 +2603,8 @@ mod tests {
             Some("1"),
             "but it is saved (`0x63da27`)"
         );
-        cvars.set("cameraSmoothPitch", "0");
-        assert!(!cvars.compose().contains_key("cameraSmoothPitch"));
+        cvars.set("cameraHeightIgnoreStandState", "0");
+        assert!(!cvars.compose().contains_key("cameraHeightIgnoreStandState"));
         // The camera block's range check rides along (`0x50c000`).
         let rate = cvars.set("cameraFoVSmoothSpeed", "9000");
         assert_eq!(rate, SetOutcome::Vetoed);

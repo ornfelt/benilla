@@ -566,6 +566,17 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("cameraSmoothViewDataSmartYawFactor", "1.0"),
     same("cameraSmoothViewDataAlwaysYawDelay", "0.0"),
     same("cameraSmoothViewDataAlwaysYawFactor", "1.0"),
+    same("cameraSmoothViewDataNeverPitchDelay", "0.0"),
+    same("cameraSmoothViewDataNeverPitchFactor", "0.0"),
+    same("cameraSmoothViewDataSmartPitchDelay", "0.0"),
+    same("cameraSmoothViewDataSmartPitchFactor", "1.0"),
+    same("cameraSmoothViewDataAlwaysPitchDelay", "0.0"),
+    same("cameraSmoothViewDataAlwaysPitchFactor", "0.0"),
+    // The pitch's return, off in stock (`0x50ba55`, read at `0x510795`), and the band it returns
+    // into, degrees looking down (`0x50bef5`, `0x50bf18`, read at `0x510bbf`), `0x50b380`.
+    same("cameraSmoothPitch", "0"),
+    same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch),
+    same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch),
     // `cameraCustomViewSmoothing` (`0x50bad0`, read at `0x50fc33`): with it set, a customised view
     // still takes the auto-return.
     same("cameraCustomViewSmoothing", "0"),

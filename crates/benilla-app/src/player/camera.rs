@@ -113,6 +113,9 @@ pub(crate) fn on_cvar(
         // follow reader takes the stored value as is (`0x512d75`).
         "camerayawsmoothspeed" => follow.yaw_speed = v,
         "camerasmoothyaw" => follow.smooth_yaw = ev.flag(),
+        "camerasmoothpitch" => follow.smooth_pitch = ev.flag(),
+        "camerapitchsmoothmin" => follow.pitch_band.0 = v,
+        "camerapitchsmoothmax" => follow.pitch_band.1 = v,
         "cameracustomviewsmoothing" => follow.custom_view_smoothing = ev.flag(),
         // A timed view's rates, past their validators (`0x50c000`, `0x50c040`), read at `0x512935`
         // and `0x5121be`.
@@ -328,6 +331,11 @@ pub(crate) struct FollowConfig {
     /// `cameraSmoothYaw` (`[0xbe104c]`): off, an edge neither arms nor cancels a yaw return
     /// (`0x510891`).
     pub(crate) smooth_yaw: bool,
+    /// `cameraSmoothPitch` (`[0xbe0fc4]`, default "0"): an edge returns the pitch too (`0x510795`).
+    pub(crate) smooth_pitch: bool,
+    /// `cameraPitchSmoothMin` and `Max`, degrees looking down: a pitch between them stays
+    /// (`0x5107b1`-`0x5107d9`), and one outside goes to the bound it is past (`0x510d37`).
+    pub(crate) pitch_band: (f32, f32),
     /// `cameraYawSmoothSpeed`, °/s.
     pub(crate) yaw_speed: f32,
     /// `cameraCustomViewSmoothing` (`[0xbe0f1c]`, default "0"): a customised view still returns.
@@ -354,6 +362,8 @@ impl Default for FollowConfig {
             tracking_style: FollowStyle::default(),
             rows: ReturnRows::default(),
             smooth_yaw: true,
+            smooth_pitch: false,
+            pitch_band: (0.0, 30.0),
             yaw_speed: FOLLOW_SPEED_DEFAULT,
             custom_view_smoothing: false,
             view_customised: false,
@@ -367,6 +377,39 @@ impl Default for FollowConfig {
 }
 
 impl FollowConfig {
+    /// The knobs for this frame's subject. Far sight turns the auto-follow off, as our facing is not
+    /// "behind" for a body we only watch: Never, under its default rows, which an addon can change.
+    pub(super) fn on_subject(&self, far_sight: bool, view_customised: bool) -> Self {
+        let own = Self {
+            view_customised,
+            ..*self
+        };
+        if far_sight {
+            Self {
+                style: FollowStyle::Never,
+                tracking_style: FollowStyle::Never,
+                rows: ReturnRows::default(),
+                ..own
+            }
+        } else {
+            own
+        }
+    }
+
+    /// Where a return takes the pitch, up-positive radians: the bound it is past, else `None`.
+    fn pitch_goal(&self, pitch: f32) -> Option<f32> {
+        let (min, max) = (
+            self.pitch_band.0.to_radians(),
+            self.pitch_band.1.to_radians(),
+        );
+        let down = -pitch;
+        if down > max {
+            Some(-max)
+        } else {
+            (down < min).then_some(-min)
+        }
+    }
+
     /// `0x50fc30`: a return may arm with `cameraCustomViewSmoothing` set, else only while the
     /// live view is its default (`0x50fbc0`).
     fn view_allows_return(&self) -> bool {
@@ -449,16 +492,10 @@ pub(super) struct FollowRig {
 }
 
 impl FollowRig {
-    /// Run the auto-follow for a frame; returns the camera yaw it wants, if any. As in the
+    /// Take the frame's input word; `Some(stopping)` on an edge that arms a return. As in the
     /// reference (`0x510960`, `0x50f160`), a return is armed on an input edge from a snapshot and
     /// then plays out unattended, not a per-frame chase: holding W changes nothing.
-    fn advance(
-        &mut self,
-        input: &FollowInput,
-        cam_yaw: f32,
-        dt: f32,
-        look_held: bool,
-    ) -> Option<f32> {
+    fn edge(&mut self, input: &FollowInput, look_held: bool) -> Option<bool> {
         let word = input.command;
         let previous = self.last_command.replace(word);
         // A held drag owns the camera: the yaw channel is frozen (`0x50f623`), arming is gated
@@ -469,13 +506,16 @@ impl FollowRig {
             return None;
         }
         // A change in the arming bits re-evaluates; a pitch key's edge does not.
-        if let Some(p) = previous.filter(|p| (*p ^ word) & follow_cmd::ARM_EDGES != 0) {
-            // `stopping`, the reference's second argument: a movement bit went away.
-            let stopping = (p & !word)
-                & (follow_cmd::MOVE_BITS | follow_cmd::STRAFE_BITS | follow_cmd::TURN_BITS)
-                != 0;
-            self.arm(input, cam_yaw, stopping);
-        }
+        let p = previous.filter(|p| (*p ^ word) & follow_cmd::ARM_EDGES != 0)?;
+        // `stopping`, the reference's second argument: a movement bit went away.
+        let stopping = (p & !word)
+            & (follow_cmd::MOVE_BITS | follow_cmd::STRAFE_BITS | follow_cmd::TURN_BITS)
+            != 0;
+        Some(stopping)
+    }
+
+    /// The flight's step; returns the camera yaw it wants, if any.
+    fn step(&mut self, face_yaw: f32, dt: f32) -> Option<f32> {
         let arm = self.arm.as_mut()?;
         arm.elapsed += dt;
         let t = arm.elapsed - arm.delay;
@@ -492,7 +532,35 @@ impl FollowRig {
             let e = (1.0 - (std::f32::consts::PI * s).cos()) * 0.5;
             arm.from + (arm.to - arm.from) * e
         };
-        Some(wrap_pi(input.face_yaw + offset))
+        Some(wrap_pi(face_yaw + offset))
+    }
+
+    /// A frame of the yaw alone.
+    #[cfg(test)]
+    fn advance(
+        &mut self,
+        input: &FollowInput,
+        cam_yaw: f32,
+        dt: f32,
+        look_held: bool,
+    ) -> Option<f32> {
+        if let Some(stopping) = self.edge(input, look_held) {
+            if let Some(dur) = self.arm(input, cam_yaw, stopping) {
+                self.set_duration(bound_smooth_time(
+                    dur,
+                    input.cfg.time_min,
+                    input.cfg.time_max,
+                ));
+            }
+        }
+        self.step(input.face_yaw, dt)
+    }
+
+    /// Whether an edge may touch any channel: a sticky camera, or a customised view without
+    /// `cameraCustomViewSmoothing`, leaves every transition as it is: `0x510940` answers 0
+    /// (`0x510a46`).
+    fn may_return(&self, cfg: &FollowConfig) -> bool {
+        !self.sticky && cfg.view_allows_return()
     }
 
     /// `(elapsed, delay, duration)` of the armed transition in seconds, for `WOW_CAM_DUMP`.
@@ -500,38 +568,37 @@ impl FollowRig {
         self.arm.map(|a| (a.elapsed, a.delay, a.dur))
     }
 
-    /// The arming half (`0x510960` → `0x512c70`): pick the row, then cancel or snapshot a return.
-    /// A sticky camera, or a customised view without `cameraCustomViewSmoothing`, returns before
-    /// either, leaving any transition as it is: `0x510940` answers 0 (`0x510a46`). So does
-    /// `cameraSmoothYaw` at 0 (`0x510e14`).
-    fn arm(&mut self, input: &FollowInput, cam_yaw: f32, stopping: bool) {
-        if self.sticky || !input.cfg.view_allows_return() || !input.cfg.smooth_yaw {
-            return;
+    /// The yaw's arming half (`0x510e11` → `0x512c70`): pick the row, then cancel or snapshot a
+    /// return. `cameraSmoothYaw` at 0 does neither (`0x510e14`). The duration in flight, not yet
+    /// bounded, or `None` with no flight.
+    fn arm(&mut self, input: &FollowInput, cam_yaw: f32, stopping: bool) -> Option<f32> {
+        if !self.may_return(&input.cfg) || !input.cfg.smooth_yaw {
+            return None;
         }
         let (delay, factor) = input.cfg.rows.yaw(input.style(), input.state(stopping));
         if factor == 0.0 {
             // Factor 0 cancels, keeping the offset: by default Smart standing still, and all of
             // Never.
             self.arm = None;
-            return;
+            return None;
         }
         // Directly behind, at the defaults ([`FollowArm::to`]).
         let to = 0.0;
         let from = wrap_pi(cam_yaw - input.face_yaw);
         let gap = (to - from).abs();
         if gap < FOLLOW_EPS {
-            return; // already there: the reference does not arm
+            return None; // already there: the reference does not arm
         }
         // The re-arm memo: an edge asking for the transition in flight does not restart it.
-        if self.arm.is_some_and(|a| {
+        if let Some(a) = self.arm.filter(|a| {
             a.to == to
                 && (a.armed_with.0 - delay).abs() < FOLLOW_EPS
                 && (a.armed_with.1 - factor).abs() < FOLLOW_EPS
         }) {
-            return;
+            return Some(a.dur);
         }
         let rate = input.cfg.yaw_speed.to_radians().max(FOLLOW_EPS);
-        let dur = bound_smooth_time(gap / rate * factor, input.cfg.time_min, input.cfg.time_max);
+        let dur = gap / rate * factor;
         self.arm = Some(FollowArm {
             from,
             to,
@@ -540,6 +607,7 @@ impl FollowRig {
             elapsed: 0.0,
             armed_with: (delay, factor),
         });
+        Some(dur)
     }
 
     /// A timed view's arm of the same yaw channel (`0x5131b8` → `0x512c70`): delay 0, factor 1 and
@@ -588,6 +656,50 @@ impl FollowRig {
         };
         arm.to += step;
         true
+    }
+}
+
+/// `ArmAutoReturn` (`0x510960`) on an input edge: the pitch's channel, then the yaw's, and one
+/// duration for whichever is in flight, the longer, bounded by the time CVars (`0x510f4d`).
+fn arm_return(
+    rig: &mut CameraControl,
+    cam: &FlyCam,
+    input: &FollowInput,
+    stopping: bool,
+    swimming: bool,
+) {
+    let cfg = &input.cfg;
+    if !rig.follow.may_return(cfg) {
+        return;
+    }
+    // `0x510760`: not while swimming, which gives the camera the body's pitch.
+    let goal = (cfg.smooth_pitch && !swimming)
+        .then(|| cfg.pitch_goal(cam.pitch))
+        .flatten();
+    let pitch = goal.and_then(|target| {
+        let (delay, factor) = cfg.rows.pitch(input.style(), input.state(stopping));
+        if factor == 0.0 {
+            rig.view_blend.cancel_pitch(); // `0x510cf7`
+            return None;
+        }
+        let rate = cfg.pitch_speed.to_radians();
+        rig.view_blend.arm_pitch(
+            cam.pitch,
+            &Arm {
+                delay,
+                factor,
+                ..Arm::at(target, rate)
+            },
+        )
+    });
+    let yaw = rig.follow.arm(input, cam.yaw, stopping);
+    let longest = pitch.unwrap_or(0.0).max(yaw.unwrap_or(0.0));
+    let shared = bound_smooth_time(longest, cfg.time_min, cfg.time_max);
+    if pitch.is_some() {
+        rig.view_blend.set_pitch_duration(shared);
+    }
+    if yaw.is_some() {
+        rig.follow.set_duration(shared);
     }
 }
 
@@ -1708,7 +1820,11 @@ pub(super) fn seat_camera(
     if !look_held {
         cam.yaw = wrap_pi(cam.yaw + turn_delta);
     }
-    if let Some(yaw) = rig.follow.advance(follow, cam.yaw, dt, look_held) {
+    if let Some(stopping) = rig.follow.edge(follow, look_held) {
+        let swimming = dynamics.subject.move_flags & crate::creature_anim::move_flags::SWIMMING;
+        arm_return(rig, cam, follow, stopping, swimming != 0);
+    }
+    if let Some(yaw) = rig.follow.step(follow.face_yaw, dt) {
         cam.yaw = yaw;
     }
     // The framing pivot is `feet + cam_pivot_height`; at zoom 0 the camera sits on it. One sweep
@@ -2496,6 +2612,72 @@ mod tests {
         assert!(near(armed, 0.2, 1.5), "slower, and later: {armed:?}");
         cfg.rows.set("cameraSmoothSmartMoveFactor", 0.0);
         assert_eq!(run(cfg).1, None, "the camera stays where it is");
+    }
+
+    /// Far sight takes no return, not even under a Never row an addon turned on.
+    #[test]
+    fn far_sight_takes_no_return() {
+        let mut cfg = FollowConfig::default();
+        cfg.rows.set("cameraSmoothNeverMoveFactor", 1.0);
+        cfg.rows.set("cameraSmoothViewDataNeverYawFactor", 1.0);
+        let row = |cfg: FollowConfig| cfg.rows.yaw(cfg.style, FollowState::Move);
+        assert_eq!(row(cfg.on_subject(true, false)), (0.0, 0.0));
+        cfg.style = FollowStyle::Never;
+        assert_eq!(row(cfg.on_subject(false, false)), (0.0, 1.0));
+    }
+
+    /// With `cameraSmoothPitch` on, an edge takes a pitch past its band to the bound it is past and
+    /// leaves one inside; the yaw's return shares the longer duration (`0x510f8f`-`0x510f9d`).
+    #[test]
+    fn a_return_brings_the_pitch_into_its_band() {
+        const DT: f32 = 1.0 / 120.0;
+        let run = |cfg: FollowConfig, down: f32, yaw: f32, swimming: bool, secs: f32| {
+            let mut rig = CameraControl::default();
+            let mut cam = FlyCam {
+                yaw,
+                pitch: -down.to_radians(),
+                speed: 0.0,
+            };
+            let mut input = FollowInput {
+                cfg,
+                face_yaw: 0.0,
+                command: 0,
+            };
+            for _ in 0..(secs / DT).round() as usize {
+                super::super::camera_view::step_pitch(&mut rig, &mut cam, DT);
+                if let Some(stopping) = rig.follow.edge(&input, false) {
+                    arm_return(&mut rig, &cam, &input, stopping, swimming);
+                }
+                if let Some(yaw) = rig.follow.step(0.0, DT) {
+                    cam.yaw = yaw;
+                }
+                input.command = follow_cmd::FORWARD;
+            }
+            (-cam.pitch.to_degrees(), cam.yaw)
+        };
+        let near = |(pitch, yaw): (f32, f32), p: f32, y: f32| {
+            assert!(
+                (pitch - p).abs() < 0.1 && (yaw - y).abs() < 0.01,
+                "{pitch} {yaw}, not {p} {y}"
+            );
+        };
+        let mut cfg = FollowConfig::default();
+        near(run(cfg, 75.0, 0.0, false, 3.0), 75.0, 0.0);
+        cfg.smooth_pitch = true;
+        // 45° at 45°/s: a second, half of it at the cosine's middle.
+        near(run(cfg, 75.0, 0.0, false, 0.5 + 3.0 * DT), 51.9, 0.0);
+        near(run(cfg, 75.0, 0.0, false, 1.1), 30.0, 0.0);
+        near(run(cfg, -20.0, 0.0, false, 3.0), 0.0, 0.0);
+        near(run(cfg, 12.0, 0.0, false, 3.0), 12.0, 0.0);
+        near(run(cfg, 75.0, 0.0, true, 3.0), 75.0, 0.0);
+        // The yaw, half a second alone, takes the pitch's second.
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let (_, yaw) = run(cfg, 75.0, quarter, false, 0.5);
+        assert!((yaw - quarter / 2.0).abs() < 0.05, "{yaw}");
+        cfg.pitch_band = (0.0, 50.0);
+        near(run(cfg, 75.0, 0.0, false, 3.0), 50.0, 0.0);
+        cfg.rows.set("cameraSmoothSmartMoveFactor", 0.0);
+        near(run(cfg, 75.0, 0.0, false, 3.0), 75.0, 0.0);
     }
 
     /// The auto-follow (`0x510960`, `0x50f160`): edge-armed, then unattended, a cosine over

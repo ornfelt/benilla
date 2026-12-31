@@ -366,21 +366,10 @@ pub(super) fn control(
             camera_view::scope_edge(views, &mut rig, &mut cam, player.facing(), scoped.active());
         }
     }
-    // Far sight turns the auto-follow off: our facing is not "behind" for a body we only watch.
-    let follow_cfg = camera::FollowConfig {
-        style: if view_subject.remote.is_some() {
-            camera::FollowStyle::Never
-        } else {
-            pointer.3.style
-        },
-        tracking_style: if view_subject.remote.is_some() {
-            camera::FollowStyle::Never
-        } else {
-            pointer.3.tracking_style
-        },
-        view_customised: pointer.6.as_ref().is_some_and(|v| v.current_customised()),
-        ..*pointer.3
-    };
+    let follow_cfg = pointer.3.on_subject(
+        view_subject.remote.is_some(),
+        pointer.6.as_ref().is_some_and(|v| v.current_customised()),
+    );
     let dt = time.delta_secs();
     // Free fly reads no keys while an EditBox is `typing` (not the per-key `consumed`, a binding's
     // concern); `binds` applied that gate when it latched, and the dev chords ignore it.

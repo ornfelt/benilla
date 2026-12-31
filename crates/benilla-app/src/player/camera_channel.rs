@@ -10,10 +10,8 @@
 //! the target at `s ≥ 1`. The duration is seconds, not a rate, and the rate is in the live value's
 //! units: the angular channels convert their deg/s CVar with `π/180`, the height's is yd/s.
 //!
-//! Deviation: a delay holds the channel at `from`, because the reference's `0x512830` backs the
-//! start time up by the delay, so `s` runs negative and the even cosine jumps the value away and
-//! back, an unclamped divide rather than a behaviour. No default reaches it: every
-//! `cameraTerrainTilt*` row's `Delay` is 0, and the pitch and bias arms pass 0.
+//! A delay holds the channel where it is: the armer sets the start time that much ahead
+//! (`[0x801448]` is −1000), and every step waits for it (`0x50f5ac`, `0x50f44d`).
 
 /// The armer's "already there, already arming this" epsilon, 0.001 at `[0x801360]`, shared by all
 /// four channels and the `0x5107f0`/`0x5106f0` displacement predicates.
@@ -24,7 +22,7 @@ pub(super) const CHANNEL_EPS: f32 = 0.001;
 pub(super) struct Arm {
     /// In the live value's units.
     pub(super) target: f32,
-    /// Seconds held before the tween starts (the module's deviation).
+    /// Seconds held before the tween starts.
     pub(super) delay: f32,
     pub(super) factor: f32,
     /// Live-value units per second: `cvar.to_radians()` for the angular channels, yd/s for height.
@@ -128,6 +126,14 @@ impl SmoothChannel {
         if let Some(f) = self.flight.as_mut() {
             f.duration = duration;
         }
+    }
+
+    /// The whole tween moved by `by`, its flight kept, as `0x510120` moves the pitch's live value,
+    /// target and start together.
+    pub(super) fn shift(&mut self, by: f32) {
+        self.live += by;
+        self.from += by;
+        self.to += by;
     }
 
     /// A new target under the tween in flight, as the axes move a running channel's target

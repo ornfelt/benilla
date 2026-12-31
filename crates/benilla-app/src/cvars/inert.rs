@@ -22,21 +22,12 @@ pub(super) const INERT: &[Registered] = &[
     // ── The camera block ─────────────────────────────────────────────────────────────────────
     same("cameraFoVSmoothSpeed", "0.5").checked(benilla_ui::script::check_camera_rate), // 0x50b87f
     same("cameraHeightIgnoreStandState", "0"),                                          // 0x50bd83
-    same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bf18
-    same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bef5
-    same("cameraSmoothPitch", "0"),                                                      // 0x50ba55
-    same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                             // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysPitchDelay", "0.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysPitchFactor", "0.0"),                                // 0x50bbfe
-    same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                               // 0x50bbfe
-    same("cameraSmoothViewDataNeverDistanceFactor", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataNeverPitchDelay", "0.0"),                                  // 0x50bbfe
-    same("cameraSmoothViewDataNeverPitchFactor", "0.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataSmartDistanceDelay", "0.0"),                               // 0x50bbfe
-    same("cameraSmoothViewDataSmartDistanceFactor", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataSmartPitchDelay", "0.0"),                                  // 0x50bbfe
-    same("cameraSmoothViewDataSmartPitchFactor", "1.0"),                                 // 0x50bbfe
+    same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                             // 0x50bbfe
+    same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                            // 0x50bbfe
+    same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                              // 0x50bbfe
+    same("cameraSmoothViewDataNeverDistanceFactor", "0.0"),                             // 0x50bbfe
+    same("cameraSmoothViewDataSmartDistanceDelay", "0.0"),                              // 0x50bbfe
+    same("cameraSmoothViewDataSmartDistanceFactor", "0.0"),                             // 0x50bbfe
     same("cameraSubmergeFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be8f
     same("cameraSurfaceFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be6c
     same("cameraTerrainTiltAlwaysFallAbsorb", "1.0"), // 0x50bc9e
