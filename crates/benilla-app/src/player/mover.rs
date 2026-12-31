@@ -715,7 +715,8 @@ pub(super) fn resolve_swim(
     if ms == 0 || vel == Vec3::ZERO {
         return;
     }
-    let v = bevy_to_wow(vel);
+    let mut v = bevy_to_wow(vel);
+    [v[0], v[1]] = round_the_arc([v[0], v[1]], player.step_turn);
     let secs = ms as f32 / 1000.0;
     let disp = [v[0] * secs, v[1] * secs, v[2] * secs];
     let mut q = ReferenceWorld {
@@ -929,6 +930,20 @@ pub(super) fn probe_down(
     benilla_collision::assemble::sweep_body(&player.ref_body, [0.0, 0.0, -1.0], dist, &mut q)
 }
 
+/// The mean velocity of a frame that turned by `turn` and ended moving at `v` (WoW x and y): the
+/// chord of the arc the reference's step takes (`0x7c52c0`).
+fn round_the_arc(v: [f32; 2], turn: f32) -> [f32; 2] {
+    if turn == 0.0 {
+        return v;
+    }
+    let (half, shrink) = crate::net::arc_chord(turn);
+    let (s, c) = (-half).sin_cos();
+    [
+        (v[0] * c - v[1] * s) * shrink,
+        (v[0] * s + v[1] * c) * shrink,
+    ]
+}
+
 /// One frame of the reference mover: the body's flags and arc set from the frame's commands, then
 /// the mover's step (`0x616de0`, [`resolve_passes`]) over the world, in whole milliseconds; writes
 /// `player.pos` and returns the resolution and the collider of the facet the walk ended on.
@@ -998,7 +1013,14 @@ pub(super) fn resolve_reference(
         return (Default::default(), None);
     }
     let secs = ms as f32 / 1000.0;
-    let disp = [horiz[0] * secs, horiz[1] * secs, 0.0];
+    // A fall keeps its launch's heading, whatever the turn (`0x7c53af`).
+    let turn = if falling { 0.0 } else { player.step_turn };
+    // Quake 3 movement steps straight along the body's own velocity, as `PM_SlideMove` moves: its
+    // friction and acceleration turn the velocity, not the keyboard turn's arc.
+    #[cfg(feature = "q3_movement")]
+    let turn = if crate::q3move::enabled() { 0.0 } else { turn };
+    let [x, y] = round_the_arc([horiz[0], horiz[1]], turn);
+    let disp = [x * secs, y * secs, 0.0];
     let mut q = ReferenceWorld {
         world,
         mask,
@@ -1087,6 +1109,21 @@ mod tests {
                 water_floor,
                 nudge_speed,
             )
+        })
+    }
+
+    /// [`super::resolve_reference`] with Quake 3 movement off, as [`step`].
+    #[cfg(feature = "q3_movement")]
+    fn resolve_reference(
+        player: &mut Player,
+        world: &benilla_world::collision::WorldCollision<'_, '_>,
+        dt: f32,
+        launched: bool,
+        water_floor: Option<f32>,
+        walk: Vec3,
+    ) -> (benilla_collision::assemble::Resolution, Option<Entity>) {
+        crate::q3move::with_wow_mover(|| {
+            super::resolve_reference(player, world, dt, launched, water_floor, walk)
         })
     }
 
@@ -1236,6 +1273,37 @@ mod tests {
             })
             .unwrap();
         assert!(speed > 9.0, "{speed}");
+    }
+
+    /// Quake 3 movement: a keyboard turn leaves the step straight along the body's own velocity,
+    /// where WoW's mover takes the chord of the turn's arc.
+    #[cfg(feature = "q3_movement")]
+    #[test]
+    fn q3_a_keyboard_turn_steps_along_the_velocity() {
+        let ends = world_from_profile(&[(-20.0, 0.0), (20.0, 0.0)])
+            .world_mut()
+            .run_system_once(|world: benilla_world::collision::WorldCollision| {
+                let run = |q3: bool| {
+                    let vel = Vec3::NEG_Z * 7.0;
+                    let mut p = standing(Player {
+                        horiz_vel: vel,
+                        step_turn: 0.5,
+                        ..Default::default()
+                    });
+                    if q3 {
+                        super::resolve_reference(&mut p, &world, 0.1, false, None, vel);
+                    } else {
+                        resolve_reference(&mut p, &world, 0.1, false, None, vel);
+                    }
+                    p.pos
+                };
+                (run(true), run(false))
+            })
+            .unwrap();
+        let (q3, wow) = ends;
+        assert!(q3.x.abs() < 1.0e-4, "Quake 3 steps along it: {q3}");
+        assert!(q3.z < -0.69, "and the whole of it: {q3}");
+        assert!(wow.x.abs() > 0.1, "WoW's step takes the arc's chord: {wow}");
     }
 
     /// A jump on a rising lift, carried each frame before the mover as `ride::carry` does: the
@@ -2219,6 +2287,55 @@ mod tests {
             (dropped - (SURFACE + HOVER_HEIGHT)).abs() < 1.0e-3,
             "a hovering water-walker dropped in from above stops on the hover line: {dropped}"
         );
+    }
+
+    /// Turning by key as it goes, a body walks and swims round one circle, of radius speed over
+    /// turn rate (`0x7c52c0`), at any frame rate.
+    #[test]
+    fn a_keyboard_turn_goes_round_one_circle_at_any_frame_rate() {
+        const FLAT: [(f32, f32); 2] = [(-20.0, 0.0), (20.0, 0.0)];
+        const SPEED: f32 = 7.0;
+        let rate = 0.75 * std::f32::consts::PI;
+        let secs = 0.5f32;
+        let ends = world_from_profile(&FLAT)
+            .world_mut()
+            .run_system_once(move |world: benilla_world::collision::WorldCollision| {
+                let run = |swims: bool, hz: u32| {
+                    let mut player = standing_for_tests(Player {
+                        pos: Vec3::new(0.0, if swims { 3.0 } else { 0.0 }, 0.0),
+                        ..Default::default()
+                    });
+                    let dt = 1.0 / hz as f32;
+                    player.step_turn = rate * dt;
+                    let mut yaw = 0.0;
+                    for _ in 0..(secs * hz as f32) as u32 {
+                        yaw += player.step_turn;
+                        let vel = Quat::from_rotation_y(yaw) * Vec3::NEG_Z * SPEED;
+                        if swims {
+                            resolve_swim(&mut player, &world, dt, vel);
+                        } else {
+                            player.horiz_vel = vel;
+                            resolve_reference(&mut player, &world, dt, false, None, vel);
+                        }
+                    }
+                    (swims, hz, player.pos)
+                };
+                [false, true]
+                    .into_iter()
+                    .flat_map(|swims| [20, 60, 144].map(|hz| run(swims, hz)))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        let (radius, angle) = (SPEED / rate, rate * secs);
+        // From the origin facing -Z, turning toward -X.
+        let want = Vec3::new(-radius * (1.0 - angle.cos()), 0.0, -radius * angle.sin());
+        for (swims, hz, pos) in ends {
+            let off = (pos.with_y(0.0) - want).length();
+            assert!(
+                off < 1.0e-2,
+                "swims {swims} at {hz} Hz: {off} yd off the circle, {pos:?}"
+            );
+        }
     }
 
     /// A swim stroke runs the reference body through the free-move resolver (`0x634640`): no
