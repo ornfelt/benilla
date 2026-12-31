@@ -3,8 +3,10 @@
 
 use bevy::prelude::*;
 
+use crate::entities::mount::{MountBody, MountChild};
+use crate::entities::OverheadFallback;
 use crate::net::Embodied;
-use crate::player::{head_height, CameraPivot, Player};
+use crate::player::Player;
 use crate::query_cache::Ask;
 use benilla_world::schedule::WorldStage;
 use benilla_world::view::WorldCamera;
@@ -465,7 +467,25 @@ impl Plugin for SoundPlugin {
     }
 }
 
-/// Compute this frame's [`AudioListener`] and feed it to the backend: at the character's head
+/// The listener's height over the character's feet: the bounding box height of its model, or of its
+/// mount's once that is built, under its own eased scale alone (`0x4831d0`-`0x4831e4`, the box by
+/// `0x615150`); 1 yd before a model loads (the constructor `0x613980`).
+fn listener_height(
+    own: Option<&OverheadFallback>,
+    mount: Option<&OverheadFallback>,
+    scale: f32,
+) -> f32 {
+    mount.or(own).map_or(1.0, |model| model.0) * scale
+}
+
+/// What the listener's height is read from.
+type ListenerBody = (
+    &'static Transform,
+    Option<&'static OverheadFallback>,
+    Option<&'static MountChild>,
+);
+
+/// Compute this frame's [`AudioListener`] and feed it to the backend: at the character's top
 /// with its facing ([`SoundConfig::listener_at_character`]), else at the camera, which is also
 /// the fallback when there is no seated body.
 fn update_audio_listener(
@@ -474,7 +494,8 @@ fn update_audio_listener(
     config: Res<SoundConfig>,
     player: Res<Player>,
     cinematic: Option<Res<crate::cinematic::Cinematic>>,
-    self_av: Query<(&Transform, Option<&CameraPivot>), With<Embodied>>,
+    self_av: Query<ListenerBody, With<Embodied>>,
+    mounts: Query<&OverheadFallback, With<MountBody>>,
     cam: Query<&Transform, (With<WorldCamera>, Without<Embodied>)>,
 ) {
     // A cinematic puts the listener on the camera ahead of the CVar (`0x483112`: `camera+0x50`,
@@ -484,8 +505,9 @@ fn update_audio_listener(
         .is_some_and(crate::cinematic::Cinematic::is_playing);
     // `player.pos` is the feet; the facing is the yaw about world +Y.
     if config.listener_at_character && player.active && !player.detached && !flying {
-        if let Ok((t, pivot)) = self_av.single() {
-            listener.pos = player.pos + Vec3::Y * head_height(pivot, t.scale.x);
+        if let Ok((t, own, mount)) = self_av.single() {
+            let mount = mount.and_then(|m| mounts.get(m.0).ok());
+            listener.pos = player.pos + Vec3::Y * listener_height(own, mount, t.scale.x);
             listener.rot = Quat::from_rotation_y(player.facing());
             if let Some(mixer) = out.mixer.as_mut() {
                 mixer.set_listener(listener.pos, listener.rot);
@@ -671,4 +693,19 @@ fn report_level(level: meter::LevelReading, voices: usize, rate: Option<u32>) {
         MIX_HEALTH_REPORT.as_secs(),
         20.0 * level.reduction.max(1e-6).log10(),
     );
+}
+
+#[cfg(test)]
+mod listener_tests {
+    use super::*;
+
+    /// `0x615150` takes the mount's box over the body's own, and `0x4831d0` scales it by the unit's
+    /// scale alone.
+    #[test]
+    fn the_listener_stands_at_the_top_of_the_body_or_of_its_mount() {
+        let (body, mount) = (OverheadFallback(2.4), OverheadFallback(3.5));
+        assert_eq!(listener_height(Some(&body), None, 2.0), 4.8);
+        assert_eq!(listener_height(Some(&body), Some(&mount), 2.0), 7.0);
+        assert_eq!(listener_height(None, None, 2.0), 2.0, "no model yet");
+    }
 }

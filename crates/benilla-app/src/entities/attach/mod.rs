@@ -791,6 +791,9 @@ pub(super) fn attach_entity_visuals(
                 // (`0x50ccf6`); 0 without a Swim sequence.
                 swim_drop_local: dm.map(|d| d.swim_pivot_drop_local).unwrap_or(0.0),
                 posture_drops_local: dm.map(|d| d.posture_pivot_drops_local).unwrap_or_default(),
+                mounted_drop_local: dm.map(|d| d.mounted_pivot_drop_local).unwrap_or(0.0),
+                seat_z_local: dm.and_then(|d| d.seat_z_local),
+                fly_seat_drop_local: dm.map(|d| d.fly_seat_drop_local).unwrap_or(0.0),
             });
             // The overhead fallback for a model with no PlayerName attachment (`0x608640`).
             commands.entity(entity).insert(super::OverheadFallback(

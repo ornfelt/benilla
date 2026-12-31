@@ -783,10 +783,16 @@ impl PivotPreset {
     }
 }
 
-/// A modeled unit's world framing-pivot height: [`CameraPivot`] under `preset`, × `scale`, clamped
-/// to `[CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL]` (`0x50ca90`).
-pub(super) fn model_pivot_height(pivot: &CameraPivot, scale: f32, preset: PivotPreset) -> f32 {
+/// A modeled unit's world framing-pivot height: [`CameraPivot`] under `preset` and on its `mount`,
+/// × `scale`, clamped to `[CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL]` (`0x50ca90`).
+pub(super) fn model_pivot_height(
+    pivot: &CameraPivot,
+    scale: f32,
+    preset: PivotPreset,
+    mount: Option<MountSeat>,
+) -> f32 {
     let drop = match preset {
+        PivotPreset::Far | PivotPreset::Near(_) if mount.is_some() => pivot.mounted_drop_local,
         PivotPreset::Far => 0.0,
         PivotPreset::Near(state) => {
             let drops = &pivot.posture_drops_local;
@@ -794,17 +800,22 @@ pub(super) fn model_pivot_height(pivot: &CameraPivot, scale: f32, preset: PivotP
         }
         PivotPreset::Swim => pivot.swim_drop_local,
     };
-    ((pivot.height_local - drop) * scale).clamp(CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL)
+    let (lift, mount_scale) = mount.map_or((0.0, 1.0), |m| (m.lift_local, m.scale));
+    ((pivot.height_local - drop + lift) * scale * mount_scale)
+        .clamp(CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL)
 }
 
-/// World head height above a unit's feet: the standing preset, or [`CAM_PIVOT_FALLBACK`] with no
-/// model. For the 3D-audio listener (`SoundListenerAtCharacter=1`, `0x457890`) and a far-sight
-/// subject, whose movement flags we do not carry. A camera pivot passes the raw
-/// `OBJECT_FIELD_SCALE_X`, as the reference reads it (`0x469f10`), not the 2 s-eased render scale
-/// only a selection ring uses (`0x4833d3`); the listener passes the rendered scale.
-pub(crate) fn head_height(pivot: Option<&CameraPivot>, scale: f32) -> f32 {
+/// World head height of a camera's far-sight subject above its feet: the standing or mounted
+/// preset, as we do not carry its movement flags, or [`CAM_PIVOT_FALLBACK`] with no model. `scale`
+/// is the raw `OBJECT_FIELD_SCALE_X`, as the reference reads it (`0x469f10`), not the 2 s-eased
+/// render scale only a selection ring uses (`0x4833d3`).
+pub(super) fn head_height(
+    pivot: Option<&CameraPivot>,
+    scale: f32,
+    mount: Option<MountSeat>,
+) -> f32 {
     pivot.map_or(CAM_PIVOT_FALLBACK, |p| {
-        model_pivot_height(p, scale, PivotPreset::Far)
+        model_pivot_height(p, scale, PivotPreset::Far, mount)
     })
 }
 
@@ -1493,9 +1504,9 @@ impl FlyCam {
 
 /// A model's framing-pivot height in model-local yards before scale, the reference's camera-target
 /// height (`0x50cbc0`): `attach17.z + 0.0972` from M2 attachment 17 where the model has one, else
-/// `0.9 ×` the vertex box's Z extent; `0.0` for a display with no bounds. Stamped on every modeled
+/// `0.9 ×` the collision box's Z extent (`0x50cbf5`); `0.0` for a display with no bounds. Stamped on every modeled
 /// unit at attach; [`model_pivot_height`] makes it the world pivot.
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Default)]
 pub(crate) struct CameraPivot {
     pub height_local: f32,
     /// How far that height drops while swimming, model-local before scale
@@ -1505,6 +1516,55 @@ pub(crate) struct CameraPivot {
     /// How far it drops zoomed in, by stand state
     /// ([`benilla_formats::M2Bounds::posture_pivot_drops`], `0x50cdeb`).
     pub posture_drops_local: [f32; 9],
+    /// How far its near and far heights drop on a mount, in place of a stand state's
+    /// ([`benilla_formats::M2Bounds::mounted_pivot_drop`]).
+    pub mounted_drop_local: f32,
+    /// As a mount: the seat's height, and how far it sinks from Stand to Fly on a taxi
+    /// ([`benilla_formats::M2Bounds::seat_z`], [`benilla_formats::M2Bounds::fly_seat_drop`]).
+    pub seat_z_local: Option<f32>,
+    pub fly_seat_drop_local: f32,
+}
+
+/// What a mount adds to its rider's framing pivot (`0x50ca90`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct MountSeat {
+    /// The mount display's scale, `[+0x9c]`, which multiplies the rider's height too (`0x50cb03`).
+    scale: f32,
+    /// The seat's height, before scale; `0.0` for a mount with no attachment 0 (`0x50ce29`).
+    lift_local: f32,
+}
+
+/// The built mounts of the units a camera frames.
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Mounts<'w, 's>(
+    Query<
+        'w,
+        's,
+        (&'static CameraPivot, &'static crate::net::NetEntity),
+        With<crate::entities::mount::MountBody>,
+    >,
+);
+
+impl Mounts<'_, '_> {
+    /// The seat of a unit on `mount` under its `UNIT_FIELD_FLAGS`. `None` on foot and while the
+    /// mount's model loads: the reference builds the heights once it has (`0x50cad0`).
+    pub(super) fn seat(
+        &self,
+        mount: Option<&crate::entities::mount::MountChild>,
+        unit_flags: u32,
+    ) -> Option<MountSeat> {
+        let (mount, net) = self.0.get(mount?.0).ok()?;
+        let on_taxi = unit_flags & super::UNIT_FLAG_TAXI_FLIGHT != 0;
+        let sunk = if on_taxi {
+            mount.fly_seat_drop_local
+        } else {
+            0.0
+        };
+        Some(MountSeat {
+            scale: net.scale,
+            lift_local: mount.seat_z_local.map_or(0.0, |z| z - sunk),
+        })
+    }
 }
 
 /// The mouse-look session: start, stop and hand-off between the buttons, cursor grab and restore,
@@ -2479,16 +2539,15 @@ mod tests {
     fn the_pivot_target_is_clamped_to_the_references_band() {
         let p = CameraPivot {
             height_local: 2.0,
-            swim_drop_local: 0.0,
-            posture_drops_local: [0.0; 9],
+            ..default()
         };
-        assert_eq!(model_pivot_height(&p, 1.0, PivotPreset::Far), 2.0);
+        assert_eq!(model_pivot_height(&p, 1.0, PivotPreset::Far, None), 2.0);
         assert_eq!(
-            model_pivot_height(&p, 0.01, PivotPreset::Far),
+            model_pivot_height(&p, 0.01, PivotPreset::Far, None),
             CAM_PIVOT_FLOOR
         );
         assert_eq!(
-            model_pivot_height(&p, 100.0, PivotPreset::Far),
+            model_pivot_height(&p, 100.0, PivotPreset::Far, None),
             CAM_PIVOT_CEIL
         );
     }
@@ -2501,21 +2560,24 @@ mod tests {
         let human = CameraPivot {
             height_local: 1.9002692,
             swim_drop_local: 0.3882572,
-            posture_drops_local: [0.0; 9],
+            ..default()
         };
-        assert!((model_pivot_height(&human, 1.0, PivotPreset::Far) - 1.9002692).abs() < 1e-5);
-        assert!((model_pivot_height(&human, 1.0, PivotPreset::Swim) - 1.512_012).abs() < 1e-5);
+        assert!((model_pivot_height(&human, 1.0, PivotPreset::Far, None) - 1.9002692).abs() < 1e-5);
+        assert!(
+            (model_pivot_height(&human, 1.0, PivotPreset::Swim, None) - 1.512_012).abs() < 1e-5
+        );
         // The preset scales, then clamps: `0x50ca90` clamps all three presets alike.
         assert!(
-            (model_pivot_height(&human, 2.0, PivotPreset::Swim) - 2.0 * 1.512_012).abs() < 1e-5,
+            (model_pivot_height(&human, 2.0, PivotPreset::Swim, None) - 2.0 * 1.512_012).abs()
+                < 1e-5,
             "the swim preset scales like its sibling"
         );
         assert_eq!(
-            model_pivot_height(&human, 0.01, PivotPreset::Swim),
+            model_pivot_height(&human, 0.01, PivotPreset::Swim, None),
             CAM_PIVOT_FLOOR
         );
         assert_eq!(
-            model_pivot_height(&human, 100.0, PivotPreset::Swim),
+            model_pivot_height(&human, 100.0, PivotPreset::Swim, None),
             CAM_PIVOT_CEIL
         );
     }
@@ -2530,10 +2592,11 @@ mod tests {
             height_local: 1.9,
             swim_drop_local: 0.4,
             posture_drops_local,
+            ..default()
         };
         let height = |swimming, distance, state, ignore| {
             let preset = PivotPreset::pick(swimming, distance, state, ignore);
-            model_pivot_height(&body, 1.0, preset)
+            model_pivot_height(&body, 1.0, preset, None)
         };
         assert_eq!(height(false, 0.0, 1, false), 1.9 - 0.8);
         assert_eq!(height(false, 1.83, 1, false), 1.9 - 0.8);
@@ -2544,20 +2607,80 @@ mod tests {
         assert_eq!(height(true, 0.0, 1, false), 1.9 - 0.4);
     }
 
+    /// On a mount (`0x50ca90`) the pose of the mounted rider lowers the near and far heights in place
+    /// of the stand state's, the seat raises all three, and the mount's scale multiplies the whole;
+    /// a taxi's seat moves with its Fly pose, and a mount still loading changes nothing.
+    #[test]
+    fn a_mount_seats_the_pivot_at_the_riders_mounted_head() {
+        use crate::entities::mount::{MountBody, MountChild};
+        let mut posture_drops_local = [0.0; 9];
+        posture_drops_local[1] = 0.8;
+        let rider = CameraPivot {
+            height_local: 1.9,
+            swim_drop_local: 0.4,
+            mounted_drop_local: 0.5,
+            posture_drops_local,
+            ..default()
+        };
+        let mut world = World::new();
+        let mut mount = |pivot: Option<CameraPivot>| {
+            let mut e = world.spawn((
+                crate::net::NetEntity {
+                    kind: benilla_protocol::EntityKind::Unit,
+                    display_id: Some(1),
+                    scale: 1.5,
+                },
+                MountBody {
+                    host: Entity::PLACEHOLDER,
+                },
+            ));
+            if let Some(pivot) = pivot {
+                e.insert(pivot);
+            }
+            MountChild(e.id())
+        };
+        let gryphon = mount(Some(CameraPivot {
+            seat_z_local: Some(1.6),
+            fly_seat_drop_local: 0.3,
+            ..default()
+        }));
+        let seatless = mount(Some(CameraPivot {
+            fly_seat_drop_local: 0.3,
+            ..default()
+        }));
+        let loading = mount(None);
+        let mut mounts = bevy::ecs::system::SystemState::<Mounts>::new(&mut world);
+        let mounts = mounts.get(&world);
+        let taxi = crate::player::UNIT_FLAG_TAXI_FLIGHT;
+        let check = |mount: &MountChild, flags, preset, want: f32| {
+            let got = model_pivot_height(&rider, 2.0, preset, mounts.seat(Some(mount), flags));
+            assert!((got - want).abs() < 1e-5, "{preset:?}: {got}, not {want}");
+        };
+        check(&gryphon, 0, PivotPreset::Far, (1.9 - 0.5 + 1.6) * 3.0);
+        check(&gryphon, 0, PivotPreset::Near(1), (1.9 - 0.5 + 1.6) * 3.0);
+        check(&gryphon, 0, PivotPreset::Swim, (1.9 - 0.4 + 1.6) * 3.0);
+        check(&gryphon, taxi, PivotPreset::Far, (1.9 - 0.5 + 1.3) * 3.0);
+        check(&seatless, taxi, PivotPreset::Far, (1.9 - 0.5) * 3.0);
+        check(&loading, 0, PivotPreset::Far, 1.9 * 2.0);
+        assert_eq!(mounts.seat(None, taxi), None, "on foot");
+    }
+
     /// A model with no Swim sequence (the reference needs both ids 0 and 0x2a, `0x711960`) has a
     /// drop of 0.0, so its swim preset is the standing one.
     #[test]
     fn a_model_that_cannot_swim_keeps_the_standing_preset() {
         let chicken = CameraPivot {
             height_local: 1.2,
-            swim_drop_local: 0.0,
-            posture_drops_local: [0.0; 9],
+            ..default()
         };
         assert_eq!(
-            model_pivot_height(&chicken, 1.0, PivotPreset::Swim),
-            model_pivot_height(&chicken, 1.0, PivotPreset::Far),
+            model_pivot_height(&chicken, 1.0, PivotPreset::Swim, None),
+            model_pivot_height(&chicken, 1.0, PivotPreset::Far, None),
         );
-        assert_eq!(model_pivot_height(&chicken, 1.0, PivotPreset::Swim), 1.2);
+        assert_eq!(
+            model_pivot_height(&chicken, 1.0, PivotPreset::Swim, None),
+            1.2
+        );
     }
 
     /// A press that has travelled `yaw`/`pitch` degrees of camera rotation.
