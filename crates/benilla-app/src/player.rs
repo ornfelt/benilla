@@ -32,6 +32,7 @@ mod camera_axes;
 mod camera_channel;
 mod camera_clip;
 pub(crate) mod camera_dynamics;
+pub(crate) mod camera_return;
 pub(crate) mod camera_zoom;
 mod controller;
 mod world_focus;
