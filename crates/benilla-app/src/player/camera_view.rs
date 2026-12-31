@@ -165,6 +165,11 @@ impl CameraViews {
         .any(|(a, b)| (a - b).abs() >= 0.001 || a.is_nan())
     }
 
+    /// The live view's yaw offset, `[cam+0xb8]` of its slot (`0x510e5a`).
+    pub(crate) fn current_yaw(&self) -> f32 {
+        self.views[self.current].yaw
+    }
+
     /// `NextView`/`PrevView`, with no wrap at either end (`0x50faa0`, `0x50fac0`).
     fn step(&self, forward: bool) -> Option<usize> {
         if forward {

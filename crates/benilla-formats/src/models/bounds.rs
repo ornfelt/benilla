@@ -36,16 +36,16 @@ pub struct M2Bounds {
     /// and returns `out+0x20 − out+0x14`. The overhead name instead uses `0x608640`, the live posed
     /// attachment, which bobs. The header box's Z for a model with no sequences.
     pub stand_box_z: f32,
-    /// How far the camera pivot drops while swimming: Stand's box `max.z` less Swim's, floored at
-    /// zero, and `0.0` without a Swim sequence. The reference adds the neck height
-    /// (`attach17.z + 0.0972222`, `0x808ab0`) to three presets, `cam+0x11c`/`+0x120`/`+0x124`
-    /// (`0x50cc0c`–`0x50cc2e`, built by `0x50ca90`), then lowers only the swim one by
+    /// How far the camera pivot drops while swimming: Stand's box `max.z` less Swim's, and `0.0`
+    /// without a Swim sequence. The reference adds the neck height (`attach17.z + 0.0972222`,
+    /// `0x808ab0`) to three presets, near, far and swimming, `cam+0x11c`/`+0x120`/`+0x124`
+    /// (`0x50cc0c`–`0x50cc2e`, built by `0x50ca90`), then lowers the swim one by
     /// `S · (box0.max.z − box42.max.z)` (`0x50ccf6`), and only when `0x711960` finds ids 0 and 42
-    /// (`0x50cc67`–`0x50cd02`); `0x50f880` picks a preset per frame, then the `[5/6, 15.0]` clamp
-    /// (`0x50d00d`–`0x50d092`). `HumanMale.m2` drops `0.3882572` at scale 1. The reference also
-    /// picks zoomed-in `+0x11c` or zoomed-out `+0x120` on `cam+0x198 < 1.8315`; benilla has one
-    /// standing preset, and what sets those two apart is untraced.
+    /// (`0x50cc67`–`0x50cd02`). `HumanMale.m2` drops `0.3882572` at scale 1.
     pub swim_pivot_drop: f32,
+    /// How far the near preset drops in each stand state, by its byte 0 of `UNIT_FIELD_BYTES_1`: as
+    /// the swim one, with the animation of the table `0x50d0cc` ([`STAND_STATE_ANIMS`]).
+    pub posture_pivot_drops: [f32; 9],
 }
 
 /// Read an M2's bounds from the chain, by model or doodad (`.mdx`/`.mdl`) path.
@@ -117,17 +117,29 @@ fn stand_box(bytes: &[u8]) -> Option<(f32, f32, f32)> {
 /// `AnimationData` id 42, Swim: the second box `0x50ca90` queries (`0x50ccde call 0x711a20`).
 const SWIM_ANIM_ID: usize = 42;
 
-/// The camera's swim pivot drop ([`M2Bounds::swim_pivot_drop`]). The reference requires ids 0 and
-/// `0x2a` both present (`0x711960` at `0x50cc43`/`0x50cc4f`); here Stand resolves through
+/// The animation a stand state poses, by the jump table `0x50d0cc`: sit, sleep, the three chair
+/// heights, dead and kneel. Standing, and the plain chair of state 2, have none.
+const STAND_STATE_ANIMS: [Option<usize>; 9] = [
+    None,
+    Some(97),
+    None,
+    Some(100),
+    Some(102),
+    Some(103),
+    Some(104),
+    Some(6),
+    Some(115),
+];
+
+/// How far the camera's pivot drops under animation `id`: Stand's box `max.z` less its own. 0
+/// without either (`0x711960` at `0x50cc34`, `0x50cc43`, `0x50cc4f`); here Stand resolves through
 /// [`stand_record`], the box the ring and the chat bubble read.
-fn swim_pivot_drop(bytes: &[u8]) -> f32 {
-    let Some(stand_z) = stand_record(bytes).and_then(|rec| bytes.f32_at(rec + 0x38)) else {
-        return 0.0;
-    };
-    let Some(swim_z) = seq_max_z(bytes, SWIM_ANIM_ID) else {
-        return 0.0;
-    };
-    (stand_z - swim_z).max(0.0)
+fn pivot_drop(bytes: &[u8], id: usize) -> f32 {
+    let stand = stand_record(bytes).and_then(|rec| bytes.f32_at(rec + 0x38));
+    match (stand, seq_max_z(bytes, id)) {
+        (Some(stand), Some(posed)) => stand - posed,
+        _ => 0.0,
+    }
 }
 
 /// Read an in-memory M2's bounds, for the Bevy `AssetLoader`.
@@ -163,6 +175,7 @@ pub fn parse_m2_bounds(bytes: &[u8]) -> Result<M2Bounds> {
         ring_footprint,
         pivot_z: model.pivot_attach_z,
         stand_box_z: rz.max(0.0),
-        swim_pivot_drop: swim_pivot_drop(bytes),
+        swim_pivot_drop: pivot_drop(bytes, SWIM_ANIM_ID),
+        posture_pivot_drops: STAND_STATE_ANIMS.map(|id| id.map_or(0.0, |id| pivot_drop(bytes, id))),
     })
 }

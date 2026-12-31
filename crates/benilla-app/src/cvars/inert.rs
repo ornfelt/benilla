@@ -21,7 +21,6 @@ use super::table::{same, Registered};
 pub(super) const INERT: &[Registered] = &[
     // ── The camera block ─────────────────────────────────────────────────────────────────────
     same("cameraFoVSmoothSpeed", "0.5").checked(benilla_ui::script::check_camera_rate), // 0x50b87f
-    same("cameraHeightIgnoreStandState", "0"),                                          // 0x50bd83
     same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                             // 0x50bbfe
     same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                            // 0x50bbfe
     same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                              // 0x50bbfe
@@ -120,8 +119,6 @@ pub(super) const INERT: &[Registered] = &[
     same("cameraTerrainTiltSmartTurnAbsorb", "1.0"),  // 0x50bc9e
     same("cameraTerrainTiltSmartTurnDelay", "0.0"),   // 0x50bc9e
     same("cameraTerrainTiltSmartTurnFactor", "1.0"),  // 0x50bc9e
-    same("cameraYawSmoothMax", "0.0").checked(benilla_ui::script::check_camera_yaw), // 0x50bf5e
-    same("cameraYawSmoothMin", "0.0").checked(benilla_ui::script::check_camera_yaw), // 0x50bf3b
     same("camerasmooth", "1"),                        // 0x50ba39
     // ── The sound block: flag bit1, read once at sound init ───────────────────────────────────
     same("SoundDriver", "-1").latched(),              // 0x457206

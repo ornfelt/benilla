@@ -114,6 +114,8 @@ pub(crate) fn on_cvar(
         "camerayawsmoothspeed" => follow.yaw_speed = v,
         "camerasmoothyaw" => follow.smooth_yaw = ev.flag(),
         "camerasmoothpitch" => follow.smooth_pitch = ev.flag(),
+        "camerayawsmoothmin" => follow.yaw_band.0 = v,
+        "camerayawsmoothmax" => follow.yaw_band.1 = v,
         "camerapitchsmoothmin" => follow.pitch_band.0 = v,
         "camerapitchsmoothmax" => follow.pitch_band.1 = v,
         "cameracustomviewsmoothing" => follow.custom_view_smoothing = ev.flag(),
@@ -336,6 +338,11 @@ pub(crate) struct FollowConfig {
     /// `cameraPitchSmoothMin` and `Max`, degrees looking down: a pitch between them stays
     /// (`0x5107b1`-`0x5107d9`), and one outside goes to the bound it is past (`0x510d37`).
     pub(crate) pitch_band: (f32, f32),
+    /// `cameraYawSmoothMin` and `Max`, degrees from behind in [0, 360): an offset between them stays
+    /// (`0x5108ac`), and one outside goes to the bound it is past (`0x510e78`-`0x510ea4`).
+    pub(crate) yaw_band: (f32, f32),
+    /// Not a CVar: the live view's yaw offset, as [`Self::view_customised`].
+    pub(crate) view_yaw: f32,
     /// `cameraYawSmoothSpeed`, °/s.
     pub(crate) yaw_speed: f32,
     /// `cameraCustomViewSmoothing` (`[0xbe0f1c]`, default "0"): a customised view still returns.
@@ -364,6 +371,8 @@ impl Default for FollowConfig {
             smooth_yaw: true,
             smooth_pitch: false,
             pitch_band: (0.0, 30.0),
+            yaw_band: (0.0, 0.0),
+            view_yaw: 0.0,
             yaw_speed: FOLLOW_SPEED_DEFAULT,
             custom_view_smoothing: false,
             view_customised: false,
@@ -379,9 +388,14 @@ impl Default for FollowConfig {
 impl FollowConfig {
     /// The knobs for this frame's subject. Far sight turns the auto-follow off, as our facing is not
     /// "behind" for a body we only watch: Never, under its default rows, which an addon can change.
-    pub(super) fn on_subject(&self, far_sight: bool, view_customised: bool) -> Self {
+    pub(super) fn on_subject(
+        &self,
+        far_sight: bool,
+        views: Option<&super::camera_view::CameraViews>,
+    ) -> Self {
         let own = Self {
-            view_customised,
+            view_customised: views.is_some_and(|v| v.current_customised()),
+            view_yaw: views.map_or(0.0, |v| v.current_yaw()),
             ..*self
         };
         if far_sight {
@@ -452,6 +466,27 @@ impl FollowInput {
         }
     }
 
+    /// Where a return takes the yaw, as an offset from the facing, else `None`. Under external
+    /// control, or on a ride while the tracking style is not Always, the camera is in the absolute
+    /// frame and goes to its view's yaw (`0x510ea6`; `0x5111d3`, `0x510fd0`: a ride has no auto-move
+    /// mode for Smart to ask about). Otherwise it goes to the bound of the band it is past.
+    fn yaw_goal(&self, offset: f32) -> Option<f32> {
+        let held = |bits: u32| self.command & bits != 0;
+        if held(follow_cmd::FEAR)
+            || (held(follow_cmd::TRACK) && self.cfg.tracking_style != FollowStyle::Always)
+        {
+            return Some(self.cfg.view_yaw);
+        }
+        let band = self.cfg.yaw_band;
+        let (min, max) = (band.0.to_radians(), band.1.to_radians());
+        let live = offset.rem_euclid(std::f32::consts::TAU);
+        if live > max {
+            Some(max)
+        } else {
+            (live < min).then_some(min)
+        }
+    }
+
     /// The tracking style whenever the word holds `Track` or `Fear`, even if another state wins.
     fn style(&self) -> FollowStyle {
         if self.command & (follow_cmd::TRACK | follow_cmd::FEAR) != 0 {
@@ -468,8 +503,7 @@ impl FollowInput {
 struct FollowArm {
     /// The offset the transition started from, radians (camera yaw minus character facing).
     from: f32,
-    /// The target offset: 0, directly behind, at the defaults, since `cameraYawSmoothMin`/`Max`
-    /// are both 0 and the reference substitutes the crossed bound when the offset is outside them.
+    /// The target offset ([`FollowInput::yaw_goal`]): 0, directly behind, at the defaults.
     to: f32,
     /// Seconds the move takes, already bounded ([`bound_smooth_time`]).
     dur: f32,
@@ -569,12 +603,14 @@ impl FollowRig {
     }
 
     /// The yaw's arming half (`0x510e11` → `0x512c70`): pick the row, then cancel or snapshot a
-    /// return. `cameraSmoothYaw` at 0 does neither (`0x510e14`). The duration in flight, not yet
+    /// return. `cameraSmoothYaw` at 0, or an offset in the band, does neither (`0x510e14`). The duration in flight, not yet
     /// bounded, or `None` with no flight.
     fn arm(&mut self, input: &FollowInput, cam_yaw: f32, stopping: bool) -> Option<f32> {
         if !self.may_return(&input.cfg) || !input.cfg.smooth_yaw {
             return None;
         }
+        let offset = cam_yaw - input.face_yaw;
+        let to = input.yaw_goal(offset)?;
         let (delay, factor) = input.cfg.rows.yaw(input.style(), input.state(stopping));
         if factor == 0.0 {
             // Factor 0 cancels, keeping the offset: by default Smart standing still, and all of
@@ -582,9 +618,7 @@ impl FollowRig {
             self.arm = None;
             return None;
         }
-        // Directly behind, at the defaults ([`FollowArm::to`]).
-        let to = 0.0;
-        let from = wrap_pi(cam_yaw - input.face_yaw);
+        let from = to + wrap_pi(offset - to);
         let gap = (to - from).abs();
         if gap < FOLLOW_EPS {
             return None; // already there: the reference does not arm
@@ -715,19 +749,52 @@ pub(super) const CAM_PIVOT_CEIL: f32 = 15.0;
 /// Head height before a model has attached: about a human's neck height.
 pub(super) const CAM_PIVOT_FALLBACK: f32 = 1.8;
 
-/// A modeled unit's world framing-pivot height: [`CameraPivot`] × `scale`, clamped to
-/// `[CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL]` (`0x50ca90`). `swimming` picks the preset per frame as
-/// `0x50f880` does (MOVEFLAG_SWIMMING, `0x50f89e`): the swim drop gives the reference's
-/// `cam+0x124`. Its third preset is not built: `cam+0x11c`/`cam+0x120`, split on
-/// `cam+0x198 < 1.8315` (`[0x8089b0]`), are both 1.9002692 on a scale-1 human, and what sets them
-/// apart is untraced.
-pub(super) fn model_pivot_height(pivot: &CameraPivot, scale: f32, swimming: bool) -> f32 {
-    let local = if swimming {
-        pivot.height_local - pivot.swim_drop_local
-    } else {
-        pivot.height_local
+/// The distance target under which a camera takes the near pivot preset (`[0x8089b0]`).
+const NEAR_PIVOT_DISTANCE: f32 = 1.8315;
+
+/// Which of the reference's three pivot heights a camera takes (`0x50f880`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum PivotPreset {
+    /// `cam+0x120`.
+    Far,
+    /// `cam+0x11c`, lowered by the pose of this stand state.
+    Near(u8),
+    /// `cam+0x124`.
+    Swim,
+}
+
+impl PivotPreset {
+    /// The swimming one for a swimmer (`0x50f89e`), else the near one within
+    /// [`NEAR_PIVOT_DISTANCE`] of the target `distance` (`0x50f8b5`).
+    /// `cameraHeightIgnoreStandState` leaves the near one standing (`0x50cb9a`).
+    pub(super) fn pick(
+        swimming: bool,
+        distance: f32,
+        stand_state: u8,
+        ignore_stand_state: bool,
+    ) -> Self {
+        if swimming {
+            Self::Swim
+        } else if distance < NEAR_PIVOT_DISTANCE {
+            Self::Near(if ignore_stand_state { 0 } else { stand_state })
+        } else {
+            Self::Far
+        }
+    }
+}
+
+/// A modeled unit's world framing-pivot height: [`CameraPivot`] under `preset`, × `scale`, clamped
+/// to `[CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL]` (`0x50ca90`).
+pub(super) fn model_pivot_height(pivot: &CameraPivot, scale: f32, preset: PivotPreset) -> f32 {
+    let drop = match preset {
+        PivotPreset::Far => 0.0,
+        PivotPreset::Near(state) => {
+            let drops = &pivot.posture_drops_local;
+            drops.get(usize::from(state)).copied().unwrap_or(0.0)
+        }
+        PivotPreset::Swim => pivot.swim_drop_local,
     };
-    (local * scale).clamp(CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL)
+    ((pivot.height_local - drop) * scale).clamp(CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL)
 }
 
 /// World head height above a unit's feet: the standing preset, or [`CAM_PIVOT_FALLBACK`] with no
@@ -736,7 +803,9 @@ pub(super) fn model_pivot_height(pivot: &CameraPivot, scale: f32, swimming: bool
 /// `OBJECT_FIELD_SCALE_X`, as the reference reads it (`0x469f10`), not the 2 s-eased render scale
 /// only a selection ring uses (`0x4833d3`); the listener passes the rendered scale.
 pub(crate) fn head_height(pivot: Option<&CameraPivot>, scale: f32) -> f32 {
-    pivot.map_or(CAM_PIVOT_FALLBACK, |p| model_pivot_height(p, scale, false))
+    pivot.map_or(CAM_PIVOT_FALLBACK, |p| {
+        model_pivot_height(p, scale, PivotPreset::Far)
+    })
 }
 
 /// `cameraHeightSmoothSpeed`, default 1.2 yd/s: a move lasts `|Δh| / this`
@@ -1431,6 +1500,9 @@ pub(crate) struct CameraPivot {
     /// ([`benilla_formats::M2Bounds::swim_pivot_drop`], `StandSeq.max.z − SwimSeq.max.z`,
     /// `0x50ccf6`); `0.0` with no Swim sequence, where the two presets coincide.
     pub swim_drop_local: f32,
+    /// How far it drops zoomed in, by stand state
+    /// ([`benilla_formats::M2Bounds::posture_pivot_drops`], `0x50cdeb`).
+    pub posture_drops_local: [f32; 9],
 }
 
 /// The mouse-look session: start, stop and hand-off between the buttons, cursor grab and restore,
@@ -2382,10 +2454,17 @@ mod tests {
         let p = CameraPivot {
             height_local: 2.0,
             swim_drop_local: 0.0,
+            posture_drops_local: [0.0; 9],
         };
-        assert_eq!(model_pivot_height(&p, 1.0, false), 2.0);
-        assert_eq!(model_pivot_height(&p, 0.01, false), CAM_PIVOT_FLOOR);
-        assert_eq!(model_pivot_height(&p, 100.0, false), CAM_PIVOT_CEIL);
+        assert_eq!(model_pivot_height(&p, 1.0, PivotPreset::Far), 2.0);
+        assert_eq!(
+            model_pivot_height(&p, 0.01, PivotPreset::Far),
+            CAM_PIVOT_FLOOR
+        );
+        assert_eq!(
+            model_pivot_height(&p, 100.0, PivotPreset::Far),
+            CAM_PIVOT_CEIL
+        );
     }
 
     /// The swim preset, `cam+0x124` (`0x50f880`, `0x50ccf6`): the standing height less
@@ -2396,16 +2475,47 @@ mod tests {
         let human = CameraPivot {
             height_local: 1.9002692,
             swim_drop_local: 0.3882572,
+            posture_drops_local: [0.0; 9],
         };
-        assert!((model_pivot_height(&human, 1.0, false) - 1.9002692).abs() < 1e-5);
-        assert!((model_pivot_height(&human, 1.0, true) - 1.512_012).abs() < 1e-5);
+        assert!((model_pivot_height(&human, 1.0, PivotPreset::Far) - 1.9002692).abs() < 1e-5);
+        assert!((model_pivot_height(&human, 1.0, PivotPreset::Swim) - 1.512_012).abs() < 1e-5);
         // The preset scales, then clamps: `0x50ca90` clamps all three presets alike.
         assert!(
-            (model_pivot_height(&human, 2.0, true) - 2.0 * 1.512_012).abs() < 1e-5,
+            (model_pivot_height(&human, 2.0, PivotPreset::Swim) - 2.0 * 1.512_012).abs() < 1e-5,
             "the swim preset scales like its sibling"
         );
-        assert_eq!(model_pivot_height(&human, 0.01, true), CAM_PIVOT_FLOOR);
-        assert_eq!(model_pivot_height(&human, 100.0, true), CAM_PIVOT_CEIL);
+        assert_eq!(
+            model_pivot_height(&human, 0.01, PivotPreset::Swim),
+            CAM_PIVOT_FLOOR
+        );
+        assert_eq!(
+            model_pivot_height(&human, 100.0, PivotPreset::Swim),
+            CAM_PIVOT_CEIL
+        );
+    }
+
+    /// Zoomed in, the pivot drops to the posed head, unless `cameraHeightIgnoreStandState` is set
+    /// (`0x50cb9a`); zoomed out it stands, and a swimmer has the swim preset at any distance.
+    #[test]
+    fn a_sitting_body_lowers_the_near_pivot_alone() {
+        let mut posture_drops_local = [0.0; 9];
+        posture_drops_local[1] = 0.8;
+        let body = CameraPivot {
+            height_local: 1.9,
+            swim_drop_local: 0.4,
+            posture_drops_local,
+        };
+        let height = |swimming, distance, state, ignore| {
+            let preset = PivotPreset::pick(swimming, distance, state, ignore);
+            model_pivot_height(&body, 1.0, preset)
+        };
+        assert_eq!(height(false, 0.0, 1, false), 1.9 - 0.8);
+        assert_eq!(height(false, 1.83, 1, false), 1.9 - 0.8);
+        assert_eq!(height(false, 1.8315, 1, false), 1.9, "the far preset");
+        assert_eq!(height(false, 0.0, 0, false), 1.9, "standing");
+        assert_eq!(height(false, 0.0, 200, false), 1.9, "no such state");
+        assert_eq!(height(false, 0.0, 1, true), 1.9, "ignored");
+        assert_eq!(height(true, 0.0, 1, false), 1.9 - 0.4);
     }
 
     /// A model with no Swim sequence (the reference needs both ids 0 and 0x2a, `0x711960`) has a
@@ -2415,12 +2525,13 @@ mod tests {
         let chicken = CameraPivot {
             height_local: 1.2,
             swim_drop_local: 0.0,
+            posture_drops_local: [0.0; 9],
         };
         assert_eq!(
-            model_pivot_height(&chicken, 1.0, true),
-            model_pivot_height(&chicken, 1.0, false),
+            model_pivot_height(&chicken, 1.0, PivotPreset::Swim),
+            model_pivot_height(&chicken, 1.0, PivotPreset::Far),
         );
-        assert_eq!(model_pivot_height(&chicken, 1.0, true), 1.2);
+        assert_eq!(model_pivot_height(&chicken, 1.0, PivotPreset::Swim), 1.2);
     }
 
     /// A press that has travelled `yaw`/`pitch` degrees of camera rotation.
@@ -2614,6 +2725,38 @@ mod tests {
         assert_eq!(run(cfg).1, None, "the camera stays where it is");
     }
 
+    /// A return stops at the bound of `cameraYawSmoothMin` and `Max` it is past, by the short way
+    /// round, and starts none between them; a fear or a ride goes to the view's own yaw.
+    #[test]
+    fn a_return_brings_the_yaw_into_its_band() {
+        let end = |cfg: FollowConfig, degrees: f32, command: u32| {
+            let mut rig = FollowRig::default();
+            let mut yaw = degrees.to_radians();
+            for frame in 0..400 {
+                let input = FollowInput {
+                    cfg,
+                    face_yaw: 0.0,
+                    command: if frame == 0 { 0 } else { command },
+                };
+                yaw = rig.advance(&input, yaw, 0.01, false).unwrap_or(yaw);
+            }
+            yaw.to_degrees()
+        };
+        let near = |got: f32, want: f32| assert!((got - want).abs() < 0.1, "{got}, not {want}");
+        let mut cfg = FollowConfig::default();
+        near(end(cfg, 120.0, follow_cmd::FORWARD), 0.0);
+        cfg.yaw_band = (10.0, 45.0);
+        near(end(cfg, 120.0, follow_cmd::FORWARD), 45.0);
+        near(end(cfg, -60.0, follow_cmd::FORWARD), 45.0);
+        near(end(cfg, 30.0, follow_cmd::FORWARD), 30.0);
+        near(end(cfg, 4.0, follow_cmd::FORWARD), 10.0);
+        near(end(cfg, 120.0, follow_cmd::FEAR), 0.0);
+        cfg.view_yaw = 20.0_f32.to_radians();
+        near(end(cfg, 120.0, follow_cmd::TRACK), 20.0);
+        cfg.tracking_style = FollowStyle::Always;
+        near(end(cfg, 120.0, follow_cmd::TRACK), 45.0);
+    }
+
     /// Far sight takes no return, not even under a Never row an addon turned on.
     #[test]
     fn far_sight_takes_no_return() {
@@ -2621,9 +2764,9 @@ mod tests {
         cfg.rows.set("cameraSmoothNeverMoveFactor", 1.0);
         cfg.rows.set("cameraSmoothViewDataNeverYawFactor", 1.0);
         let row = |cfg: FollowConfig| cfg.rows.yaw(cfg.style, FollowState::Move);
-        assert_eq!(row(cfg.on_subject(true, false)), (0.0, 0.0));
+        assert_eq!(row(cfg.on_subject(true, None)), (0.0, 0.0));
         cfg.style = FollowStyle::Never;
-        assert_eq!(row(cfg.on_subject(false, false)), (0.0, 1.0));
+        assert_eq!(row(cfg.on_subject(false, None)), (0.0, 1.0));
     }
 
     /// With `cameraSmoothPitch` on, an edge takes a pitch past its band to the bound it is past and

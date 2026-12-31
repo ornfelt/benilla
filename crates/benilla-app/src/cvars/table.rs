@@ -577,6 +577,10 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("cameraSmoothPitch", "0"),
     same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch),
     same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch),
+    // The band the yaw returns into, degrees from behind (`0x50bf3b`, `0x50bf5e`, read at
+    // `0x510bee`), `0x50b3c0`.
+    same("cameraYawSmoothMin", "0.0").checked(benilla_ui::script::check_camera_yaw),
+    same("cameraYawSmoothMax", "0.0").checked(benilla_ui::script::check_camera_yaw),
     // `cameraCustomViewSmoothing` (`0x50bad0`, read at `0x50fc33`): with it set, a customised view
     // still takes the auto-return.
     same("cameraCustomViewSmoothing", "0"),
@@ -604,6 +608,8 @@ pub(crate) const REGISTERED: &[Registered] = &[
     same("cameraTargetSmoothSpeed", "90.0").checked(benilla_ui::script::check_camera_rate),
     // The framing pivot's glide, yd/s (`0x50b8e8`, read at `0x51274e`), `0x50c040`.
     same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay),
+    // Zoomed in, the pivot follows the posed head unless this is set (`0x50bd83`, `0x50cb9a`).
+    same("cameraHeightIgnoreStandState", "0"),
     // `cameraWaterCollision` `[0xbe1088]` "1" (`0x50bd63`, `0x82e748`): one register, two consumers
     // that must ship together. `0x50e5ec` builds it; its `0xf0000` nibble joins the trace mask of
     // all three `0x50e570` queries (reaching `0x69cc13`), and `0x50e629` tests it to lift the sweep
