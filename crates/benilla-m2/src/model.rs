@@ -259,6 +259,8 @@ pub struct M2Model {
     /// Model-space Z of attachment id 17, the follow camera's pivot height (`0x50cbc0` targets
     /// `feet + (z + 0.0972)·scale`).
     pub pivot_attach_z: Option<f32>,
+    /// Model-space Z of attachment id 0, the seat a mount carries its rider at (`0x50ce39`).
+    pub seat_attach_z: Option<f32>,
     /// The surviving attachment records; address them by id via [`Self::attachment`], never scan.
     pub attachments: Vec<M2Attachment>,
     /// AttachLookup (header `+0x10c`) as [`Self::attachments`] indices, `0xffff` for none.

@@ -91,3 +91,44 @@ fn the_near_preset_drops_by_the_stand_states_pose() {
     }
     assert_eq!(drops("Creature\\Chicken\\Chicken.mdx"), [0.0; 9]);
 }
+
+/// The far and near presets drop to the rider's Mount pose (`0x50ce03`), and all three gain the
+/// mount's attachment 0, less its sink from Stand to Fly on a taxi (`0x50cf74`): in its Fly pose the
+/// Gryphon carries the seat some 2 yd lower.
+#[test]
+fn a_rider_drops_to_its_seat_and_a_mount_gives_the_seats_height() {
+    let data = benilla_formats::wow_data_or_skip!();
+    let mut chain = open_chain(&data).expect("open chain");
+    let mut bounds = |path: &str| {
+        load_m2_bounds(&mut chain, path).unwrap_or_else(|e| panic!("bounds {path}: {e}"))
+    };
+    let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-5, "{got}, not {want}");
+
+    let human = bounds("Character\\Human\\Male\\HumanMale.mdx");
+    near(human.mounted_pivot_drop, 0.9517939);
+    // A mount by its seat and its sink; the horse has no Fly sequence.
+    for (path, seat, sink) in [
+        ("Creature\\RidingHorse\\RidingHorse.mdx", 1.8657155, 0.0),
+        ("Creature\\Gryphon\\Gryphon.mdx", 1.5676198, 2.486274),
+    ] {
+        let mount = bounds(path);
+        near(mount.seat_z.expect("a mount authors attachment 0"), seat);
+        near(mount.fly_seat_drop, sink);
+    }
+}
+
+/// A model without attachment 17 takes 0.9 of its collision box (`0x50cbf5`), not of the box that
+/// spans its animations, and the file's upper corner comes first: -2.0833333, under any floor.
+#[test]
+fn a_model_without_a_neck_takes_the_collision_box() {
+    let data = benilla_formats::wow_data_or_skip!();
+    let mut chain = open_chain(&data).expect("open chain");
+    let path = "Creature\\AncientProtector\\AncientProtector.mdx";
+    let b = load_m2_bounds(&mut chain, path).unwrap_or_else(|e| panic!("bounds {path}: {e}"));
+    assert_eq!(b.pivot_z, None);
+    assert!(
+        (b.camera_pivot_z() + 1.875).abs() < 1e-5,
+        "{}",
+        b.camera_pivot_z()
+    );
+}

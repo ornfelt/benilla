@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)

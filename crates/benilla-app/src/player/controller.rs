@@ -335,6 +335,7 @@ pub(super) fn control(
         ResMut<crate::net::MoverClaim>,
         // Who we drive and whether we may.
         ResMut<super::MoverLock>,
+        camera::Mounts,
     ),
     // The auto-move a root ack's tick stops, its release, and where its `AUTOFOLLOW_END` goes.
     mut auto_move: (
@@ -570,12 +571,14 @@ pub(super) fn control(
                 head,
                 body.single()
                     .ok()
-                    .and_then(|(_, _, motion, pivot, .., net)| {
+                    .and_then(|(_, _, motion, pivot, _, store, .., net)| {
                         // The pivot preset follows the body's own SWIMMING (`0x50f880`), here the
                         // last streamed word, which `wire_in` merges from the server's poses.
                         body_pose::pivot_target(
                             pivot,
                             net,
+                            store,
+                            &world_q.7,
                             camera::PivotPreset::pick(
                                 player.move_flags() & crate::creature_anim::move_flags::SWIMMING
                                     != 0,
@@ -1021,6 +1024,7 @@ pub(super) fn control(
         let cam_pivot_target = body_pose::drive(
             &player,
             &mut body,
+            &world_q.7,
             &mut net.6,
             swimming,
             swim_pitch,

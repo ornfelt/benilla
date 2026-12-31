@@ -21,6 +21,11 @@ pub struct M2Bounds {
     /// The authored box; its centre is the sphere's.
     pub bbox_min: [f32; 3],
     pub bbox_max: [f32; 3],
+    /// The collision box's Z extent as the reference takes it for the camera pivot of a model
+    /// without attachment 17 (`0x50cbfa`), second corner less first (header `+0xd0`, `0x713700`).
+    /// The shipped models store the upper corner first, so it is negative and the pivot lands on
+    /// its floor.
+    pub collision_z: f32,
     /// The largest vertex distance from the model origin.
     pub vert_max_from_origin: f32,
     /// The selection ring's footprint: `sqrt(0.5 · sqrt(dx² + dy²))` over the Stand box's X and Y
@@ -29,7 +34,8 @@ pub struct M2Bounds {
     /// a box with zero X and Y extents takes [`DEGENERATE_RING_FOOTPRINT`].
     pub ring_footprint: f32,
     /// Model-space Z of attachment 17, the reference's follow-camera pivot height (`0x50ca90`:
-    /// `feet + (attach17.z + 0.0972)·scale`); without one the camera uses a fraction of the box.
+    /// `feet + (attach17.z + 0.0972)·scale`); without one the camera uses
+    /// [`Self::collision_z`].
     pub pivot_z: Option<f32>,
     /// The Stand box's Z extent, the chat bubble's anchor above the feet (times the scale, plus
     /// 0.7 yd): `0x4b0e38` calls `0x711a20`, which reads the MD20 file image with no bone matrix
@@ -46,6 +52,22 @@ pub struct M2Bounds {
     /// How far the near preset drops in each stand state, by its byte 0 of `UNIT_FIELD_BYTES_1`: as
     /// the swim one, with the animation of the table `0x50d0cc` ([`STAND_STATE_ANIMS`]).
     pub posture_pivot_drops: [f32; 9],
+    /// How far the near and far presets drop on a mount, whose animation replaces the stand state's
+    /// (`0x50cbbb`, `0x50cde2`-`0x50ce03`).
+    pub mounted_pivot_drop: f32,
+    /// As a mount, model-space Z of attachment 0, which every preset of its rider gains
+    /// (`0x50ce1f`-`0x50cf9e`).
+    pub seat_z: Option<f32>,
+    /// As a mount on a taxi, how far that seat sinks from Stand to Fly (`0x50ce62`-`0x50cf74`).
+    pub fly_seat_drop: f32,
+}
+
+impl M2Bounds {
+    /// The camera pivot's height standing, about the neck: attachment 17's Z + 0.0972, else 0.9 of
+    /// [`Self::collision_z`] (`0x50cbc7`-`0x50cc03`).
+    pub fn camera_pivot_z(&self) -> f32 {
+        self.pivot_z.map_or(0.9 * self.collision_z, |z| z + 0.0972)
+    }
 }
 
 /// Read an M2's bounds from the chain, by model or doodad (`.mdx`/`.mdl`) path.
@@ -131,6 +153,10 @@ const STAND_STATE_ANIMS: [Option<usize>; 9] = [
     Some(115),
 ];
 
+/// `AnimationData` id 91, Mount, the rider's pose, and id 135, Fly, a taxi mount's.
+const MOUNT_ANIM_ID: usize = 91;
+const FLY_ANIM_ID: usize = 135;
+
 /// How far the camera's pivot drops under animation `id`: Stand's box `max.z` less its own. 0
 /// without either (`0x711960` at `0x50cc34`, `0x50cc43`, `0x50cc4f`); here Stand resolves through
 /// [`stand_record`], the box the ring and the chat bubble read.
@@ -171,11 +197,15 @@ pub fn parse_m2_bounds(bytes: &[u8]) -> Result<M2Bounds> {
         sphere_radius: h.bounding_sphere_radius,
         bbox_min: h.bounding_box_min,
         bbox_max: h.bounding_box_max,
+        collision_z: h.collision_box_max[2] - h.collision_box_min[2],
         vert_max_from_origin,
         ring_footprint,
         pivot_z: model.pivot_attach_z,
         stand_box_z: rz.max(0.0),
         swim_pivot_drop: pivot_drop(bytes, SWIM_ANIM_ID),
         posture_pivot_drops: STAND_STATE_ANIMS.map(|id| id.map_or(0.0, |id| pivot_drop(bytes, id))),
+        mounted_pivot_drop: pivot_drop(bytes, MOUNT_ANIM_ID),
+        seat_z: model.seat_attach_z,
+        fly_seat_drop: pivot_drop(bytes, FLY_ANIM_ID),
     })
 }

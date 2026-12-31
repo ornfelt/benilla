@@ -14,7 +14,7 @@ use std::sync::{Mutex, PoisonError};
 
 use bevy::prelude::*;
 
-use super::{head_height, CameraPivot, Player};
+use super::{CameraPivot, Player};
 use crate::net::{ClientCommand, GuidIndex, NetCommands, NetEntity, ObjectStore, SelfPlayer};
 
 /// Where the camera rig sits this frame when it is not our body; `None` is the body. It carries a
@@ -32,7 +32,7 @@ pub(crate) struct RemoteView {
     pub(crate) entity: Entity,
     /// The subject's feet in world space, which the rig orbits.
     pub(crate) feet: Vec3,
-    /// Its framing pivot height above the feet, as [`head_height`] gives it.
+    /// Its framing pivot height above the feet, as [`super::camera::head_height`] gives it.
     pub(crate) pivot_height: f32,
 }
 
@@ -204,6 +204,15 @@ impl FollowedObject<'_, '_> {
     }
 }
 
+/// What a far-sight object's pose is read from; its mount and flags give the seat it rides at.
+type SubjectPose = (
+    &'static Transform,
+    Option<&'static CameraPivot>,
+    Option<&'static NetEntity>,
+    Option<&'static crate::entities::mount::MountChild>,
+    Option<&'static ObjectStore>,
+);
+
 /// Runs the one far-sight caller outside a packet and a script call, the world frame's render
 /// (`0x483031`, `0x483054`-`0x483061`): with far sight on and the camera's object gone, the
 /// update. Then it resolves the camera's object into a pose, before the controller runs; an object
@@ -214,7 +223,8 @@ pub(super) fn publish_view_subject(
     self_store: Query<&ObjectStore, With<SelfPlayer>>,
     index: Res<GuidIndex>,
     // The pivot height takes the raw `OBJECT_FIELD_SCALE_X`, not the eased render scale.
-    poses: Query<(&Transform, Option<&CameraPivot>, Option<&NetEntity>)>,
+    poses: Query<SubjectPose>,
+    mounts: super::camera::Mounts,
     net: Res<NetCommands>,
 ) {
     let field = self_store
@@ -230,10 +240,14 @@ pub(super) fn publish_view_subject(
         .camera()
         .and_then(|guid| index.0.get(&guid).copied())
         .and_then(|entity| Some((entity, poses.get(entity).ok()?)))
-        .map(|(entity, (t, pivot, net))| RemoteView {
+        .map(|(entity, (t, pivot, net, mount, store))| RemoteView {
             entity,
             feet: t.translation,
-            pivot_height: head_height(pivot, net.map_or(1.0, |n| n.scale)),
+            pivot_height: super::camera::head_height(
+                pivot,
+                net.map_or(1.0, |n| n.scale),
+                mounts.seat(mount, store.map_or(0, |s| s.0.unit_flags())),
+            ),
         });
 }
 
@@ -316,8 +330,7 @@ mod tests {
                 Transform::from_xyz(100.0, 0.0, 0.0),
                 CameraPivot {
                     height_local: 2.0,
-                    swim_drop_local: 0.0,
-                    posture_drops_local: [0.0; 9],
+                    ..default()
                 },
                 crate::net::NetEntity {
                     kind: benilla_protocol::EntityKind::Unit,
@@ -394,6 +407,25 @@ mod tests {
         );
         app.update();
         assert!(votes(&rx).is_empty(), "once, not per frame");
+
+        // On a mount, whose seat raises the pivot.
+        let mount = app
+            .world_mut()
+            .spawn((
+                unit_identity(),
+                crate::entities::mount::MountBody { host: subject },
+                CameraPivot {
+                    seat_z_local: Some(1.5),
+                    ..default()
+                },
+            ))
+            .id();
+        app.world_mut()
+            .entity_mut(subject)
+            .insert(crate::entities::mount::MountChild(mount));
+        app.update();
+        let remote = app.world().resource::<ViewSubject>().remote.unwrap();
+        assert_eq!(remote.sweep_origin(), Vec3::new(100.0, 3.5, 0.0));
 
         // Cleared to zero: the field's change is its handler's (`0x5de0d0`), so the frame's pass
         // leaves the view where it is.
