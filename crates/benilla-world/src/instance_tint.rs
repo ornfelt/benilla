@@ -37,7 +37,7 @@ pub(crate) fn region_offset() -> u64 {
     crate::rig_palette::rig_table_region_offset() + MAX_RIG_SLOTS as u64 * SLOT_BYTES
 }
 
-/// Bytes this region adds to every `wow_light`-layout buffer (8 KB at 2048 slots).
+/// Bytes this region adds to every `wow_light`-layout buffer (32 KB).
 pub(crate) fn region_bytes() -> u64 {
     MAX_RIG_SLOTS as u64 * SLOT_BYTES
 }
@@ -101,7 +101,7 @@ impl InstanceTints {
     }
 }
 
-/// Render world (`PrepareResources`): writes the whole 8 KB region when the generation changed.
+/// Render world (`PrepareResources`): writes the whole region when the generation changed.
 fn upload_instance_tints(
     queue: Res<RenderQueue>,
     shared: Option<Res<crate::lighting::SharedLightBuffer>>,

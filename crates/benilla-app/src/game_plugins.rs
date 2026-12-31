@@ -922,8 +922,9 @@ pub(crate) mod schedule_tests {
     /// particle `EffectQuads` are most of it. `WOW_AMBIGUITY_DUMP=1` prints every pair. Accepted
     /// with a reason: the chained models' alpha (`model_fade::apply_model_alpha_parts`) over
     /// `MeshTag` against `target::highlight::apply_highlight`, whose one bit it carries through, and
-    /// `doodad_anim::gate_doodad_anim`, which writes only a placed doodad's parts.
-    const POST_UPDATE_CEILING: usize = 372;
+    /// `doodad_anim::gate_doodad_anim`, which writes only a placed doodad's parts; and the probe
+    /// seat (`rig_palette::seat_rig_probes`) against the same highlight, whose bit it never reads.
+    const POST_UPDATE_CEILING: usize = 373;
     const POST_UPDATE_SLACK: usize = 20;
     /// The actionable pairs in `Update`: conflicting access, no declared order, and nothing
     /// [`Classes`] explains, so the executor orders them however the graph falls. The count may

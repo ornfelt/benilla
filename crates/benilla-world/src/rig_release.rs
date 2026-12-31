@@ -14,6 +14,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::doodad_anim::{REAP_LOW_BONES, REAP_LOW_WATER};
+use crate::interior::InteriorLit;
 use crate::mesh_tag::{rig_of, with_rig};
 use crate::model_render::park::ParkedMesh;
 use crate::rig_anim::{AnimParked, RigPose};
@@ -22,7 +23,7 @@ use crate::rig_rider::RigRider;
 
 /// Units released a frame under pressure, and while a woken unit waits for a slot.
 const RELEASE_PER_FRAME: usize = 64;
-const RELEASE_PER_FRAME_DENIED: usize = 256;
+const RELEASE_PER_FRAME_DENIED: usize = 1024;
 
 /// Seconds a unit must be parked before it is released, so a camera swing and back does not churn;
 /// not waited for while a woken unit wants a slot.
@@ -69,15 +70,16 @@ type Parts<'w, 's> = Query<
         Option<&'static mut ParkedMesh>,
         Option<&'static RigTwin>,
         Has<RigPart>,
+        Option<&'static InteriorLit>,
     ),
 >;
 
 /// Put a part on `slot` and its skinned mesh, or for slot 0 on its static one.
 fn dress(parts: &mut Parts, part: Entity, slot: u16) {
-    let Ok((_, mut tag, mesh, parked, twin, _)) = parts.get_mut(part) else {
+    let Ok((_, mut tag, mesh, parked, twin, _, lit)) = parts.get_mut(part) else {
         return; // despawned while released
     };
-    tag.0 = with_rig(tag.0, slot);
+    tag.0 = with_rig(tag.0, slot, lit.and_then(InteriorLit::probe));
     let Some(twin) = twin else {
         return; // a static part carries the slot for its tint alone
     };
@@ -149,7 +151,7 @@ fn release_parked_rigs(
         return;
     }
     let mut kept: EntityHashSet = EntityHashSet::default();
-    for (part, tag, _, _, twin, skinned) in &parts {
+    for (part, tag, _, _, twin, skinned, _) in &parts {
         if let Some((model, tagged)) = batch.get_mut(&rig_of(tag.0)) {
             tagged.push(part);
             if skinned && twin.is_none() {
@@ -228,7 +230,7 @@ fn reclaim_woken_rigs(
         for part in children.get(model).into_iter().flatten().copied() {
             let fresh = parts
                 .get(part)
-                .is_ok_and(|(_, tag, _, _, twin, _)| twin.is_some() && rig_of(tag.0) != slot);
+                .is_ok_and(|(_, tag, _, _, twin, _, _)| twin.is_some() && rig_of(tag.0) != slot);
             if fresh {
                 dress(&mut parts, part, slot);
                 commands.entity(part).try_insert(RigPart(model));
@@ -275,7 +277,7 @@ pub fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh_tag::{alpha_bits, rig_bits, MAX_RIG_SLOTS};
+    use crate::mesh_tag::{alpha_bits, rig_bits, RIG_SLOT_CAPACITY};
 
     fn app() -> App {
         let mut app = App::new();
@@ -289,7 +291,10 @@ mod tests {
         .init_resource::<RigPalettes>()
         .init_resource::<RigWanted>()
         .add_systems(Update, release_parked_rigs)
-        .add_systems(PostUpdate, reclaim_woken_rigs);
+        .add_systems(
+            PostUpdate,
+            (reclaim_woken_rigs, crate::rig_palette::seat_rig_probes).chain(),
+        );
         app
     }
 
@@ -420,16 +425,20 @@ mod tests {
     }
 
     /// The wake takes a new slot in its own frame, and everything that named the old one follows: a
-    /// glow card, which hangs off no unit, and an indoor part's probe is untouched throughout.
+    /// glow card, which hangs off no unit, and an indoor part's probe, in its tag while it has no slot.
     #[test]
     fn a_woken_unit_is_rigged_the_same_frame_with_its_card_and_its_light() {
         let mut app = app();
         let (unit, gear) = armed(&mut app, 1);
         let old = slot_of(&app, unit).unwrap();
-        let lit = crate::mesh_tag::with_interior_probe(rig_bits(old), 8191);
+        let lit = crate::mesh_tag::probe_bits(8191);
         let card = app
             .world_mut()
-            .spawn((Mesh3d(mesh(STATIC)), MeshTag(lit)))
+            .spawn((
+                Mesh3d(mesh(STATIC)),
+                MeshTag(with_rig(lit, old, Some(8191))),
+                InteriorLit::on_bake(8191),
+            ))
             .id();
         app.world_mut().entity_mut(unit).insert(AnimParked);
         let _hoard = hoard(&mut app, 8);
@@ -437,7 +446,11 @@ mod tests {
         frame(&mut app, 3.0);
         assert!(!is_rigged(&app, unit));
         let tag = |app: &App| app.world().get::<MeshTag>(card).unwrap().0;
-        assert_eq!(tag(&app), with_rig(lit, 0), "the card let the slot go");
+        assert_eq!(
+            tag(&app),
+            lit,
+            "the card let the slot go and names its probe"
+        );
 
         // The old slot goes to someone else meanwhile.
         let _taken = hoard(&mut app, 4);
@@ -445,7 +458,12 @@ mod tests {
         frame(&mut app, 0.01);
         assert!(is_rigged(&app, unit) && is_rigged(&app, gear[0]));
         let new = slot_of(&app, unit).unwrap();
-        assert_eq!(tag(&app), with_rig(lit, new), "and took the new one");
+        assert_eq!(
+            tag(&app),
+            with_rig(lit, new, Some(8191)),
+            "and took the new one"
+        );
+        assert_eq!(app.world().resource::<RigPalettes>().probe(new), 8191);
         assert!(!app.world().entity(unit).contains::<RigReleased>());
     }
 
@@ -490,7 +508,7 @@ mod tests {
     #[test]
     fn a_crowd_past_the_table_is_rigged_wherever_the_camera_looks() {
         const GEAR: usize = 4;
-        let n = (MAX_RIG_SLOTS - 1) * 3 / 4 / (GEAR + 1);
+        let n = RIG_SLOT_CAPACITY * 3 / 4 / (GEAR + 1);
         let mut app = app();
         let front: Vec<_> = (0..n).map(|_| armed(&mut app, GEAR)).collect();
         for (unit, _) in &front {
