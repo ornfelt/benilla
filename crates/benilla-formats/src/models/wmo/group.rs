@@ -296,6 +296,7 @@ fn build_wmo_liquid_mesh(lq: &WmoLiquid) -> Option<LiquidMesh> {
     }
     Some(LiquidMesh {
         grid: [xv as u32, yv as u32],
+        drawn: wet.clone(),
         wet,
         shared,
         positions,

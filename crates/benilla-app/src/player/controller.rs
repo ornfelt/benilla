@@ -939,11 +939,18 @@ pub(super) fn control(
             // Water walking hands the mover the liquid surface as ground ([`mover::water_floor`]),
             // where the reference ORs the liquid layers into the walk trace's class mask
             // (`0x63162e`); liquid is queried here rather than swept.
+            let feet = benilla_assets::coords::bevy_to_wow(player.pos);
+            let floor_y = player
+                .modes
+                .water_walking
+                .then(|| world.water_floor_at(benilla_world::world_point::Subject::Player, feet))
+                .flatten()
+                .map(|z| player.pos.y + (z - feet[2]));
             let water_floor = mover::water_floor(
                 player.modes.water_walking,
                 swimming,
                 player.mover_pitch,
-                surface_y,
+                floor_y,
             );
             mover::step(
                 &mut player,

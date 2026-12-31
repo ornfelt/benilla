@@ -11,6 +11,7 @@
 #   tools/sync_gates.sh . --gates APP-LIB --test-threads 4 --floor-gb 10
 #   tools/sync_gates.sh . --gates check,check-gfx,app-lib,formats --log-dir /tmp/gates-gfx
 #   tools/sync_gates.sh . --gates formats,m2 --with-wow-data      # the M2 crates, their data-gated tests too
+#   tools/sync_gates.sh . --gates formats,assets                  # the parsers and the asset builders
 #   tools/sync_gates.sh ../benilla-gfx --gates world-gfx --clean   # benilla-world's lib on the gfx side
 #   tools/sync_gates.sh . --clean                               # delete the sync target dir afterwards
 #   tools/sync_gates.sh . --debug                               # print the equivalent bash, run nothing
@@ -21,6 +22,7 @@
 #   app-lib    cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=N
 #   formats    cargo test --locked --profile dev-fast -p benilla-formats
 #   m2         cargo test --locked --profile dev-fast -p benilla-m2
+#   assets     cargo test --locked --profile dev-fast -p benilla-assets
 #   world      cargo test --locked --profile dev-fast -p benilla-world --lib
 #   world-gfx  the same with --features benilla-world/gfx (only where benilla-world has a gfx feature)
 # The default set is check, check-gfx where the gfx feature exists, and app-lib.
@@ -107,12 +109,13 @@ gate_cmd() {
         app-lib) echo "cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=$test_threads" ;;
         formats) echo "cargo test --locked --profile dev-fast -p benilla-formats" ;;
         m2) echo "cargo test --locked --profile dev-fast -p benilla-m2" ;;
+        assets) echo "cargo test --locked --profile dev-fast -p benilla-assets" ;;
         world) echo "cargo test --locked --profile dev-fast -p benilla-world --lib -- --test-threads=$test_threads" ;;
         world-gfx) echo "cargo test --locked --profile dev-fast -p benilla-world --features benilla-world/gfx --lib -- --test-threads=$test_threads" ;;
         *) return 1 ;;
     esac
 }
-is_test_gate() { case "$1" in app-lib|formats|m2|world|world-gfx) return 0 ;; esac; return 1; }
+is_test_gate() { case "$1" in app-lib|formats|m2|assets|world|world-gfx) return 0 ;; esac; return 1; }
 
 IFS=',' read -r -a gate_list <<<"$gates"
 for g in "${gate_list[@]}"; do
