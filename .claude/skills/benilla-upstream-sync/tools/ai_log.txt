@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
@@ -87,3 +87,19 @@ bash sync_gates.sh <benilla-trimmed> --log-dir <scratch>/gates-tb --clean
 python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --show Last
 # Last: differs (+1 -0, 32 numbered lines moved), benilla_gfx::title::update_title, the known staleness since 5fbf3f86; every other section the same text, exit 0
 # => the 8 GB floor was not reached, but app-lib's build takes ~15 GB more for a few minutes on lenovo2, so a run there wants ~25 GB free at the start; two commits that add no system move nothing in the frame
+
+------------------------------------------------------------------
+2026-12-31 18:52 | lenovo2, Windows | the sync's gates after merging main through c2841e2ad (upstream 233c974b3: 8160 rig slots, the MeshTag's rig field at bits 14-29)
+------------------------------------------------------------------
+bash sync_gates.sh <benilla-trimmed> --gates world,app-lib --log-dir <scratch>/gates-tb
+bash sync_gates.sh <benilla-gfx> --gates world-gfx --log-dir <scratch>/gates-gfx --clean    # side by side, CARGO_BUILD_JOBS=4 each
+# world (trimmed) ok, 729 passed (465 s); then at 18:26 an outside process took ~14 GB of C: for ~3 min (22.4 -> 8.0 GB)
+# and the 8 GB floor stopped app-lib (trimmed, 203 s in) and world-gfx (gfx, 809 s in, its target deleted by --clean); commit free was ~0.8-2.4 GB with both lanes
+bash sync_gates.sh <benilla-trimmed> --gates app-lib --floor-gb 5 --log-dir <scratch>/gates-tb
+bash sync_gates.sh <benilla-gfx> --gates check-gfx --floor-gb 5 --log-dir <scratch>/gates-gfx --clean    # side by side again
+# check-gfx ok (689 s); app-lib 7901 passed, 2 failed (the stack-budget test, the frame test), 21 ignored; lowest 11.2 GB
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --show PostUpdate --show Last
+# PostUpdate +7 -0 (seat_rig_probes and the palette chain's orders after RigReclaim), 83 lines renumbered; Last the known staleness
+python frame_sections.py --recorded crates/benilla-app/src/game_plugins/frame.txt --actual <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --take PostUpdate
+# frame.txt +111 -104; afterwards only Last differs
+# => the 8 GB floor stops a gate on lenovo2's outside dips too (they come back within minutes): --floor-gb 5 there; a fresh world-gfx needs ~14 min, check-gfx ~11.5 min beside an app-lib build

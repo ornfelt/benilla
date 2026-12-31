@@ -10,6 +10,7 @@
 #   tools/sync_gates.sh --dir ../benilla-trimmed --gates check,app-lib
 #   tools/sync_gates.sh . --gates APP-LIB --test-threads 4 --floor-gb 10
 #   tools/sync_gates.sh . --gates check,check-gfx,app-lib,formats --log-dir /tmp/gates-gfx
+#   tools/sync_gates.sh ../benilla-gfx --gates world-gfx --clean   # benilla-world's lib on the gfx side
 #   tools/sync_gates.sh . --clean                               # delete the sync target dir afterwards
 #   tools/sync_gates.sh . --debug                               # print the equivalent bash, run nothing
 #
@@ -18,6 +19,8 @@
 #   check-gfx  the same with --features benilla/gfx (only where crates/benilla has a gfx feature)
 #   app-lib    cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=N
 #   formats    cargo test --locked --profile dev-fast -p benilla-formats
+#   world      cargo test --locked --profile dev-fast -p benilla-world --lib
+#   world-gfx  the same with --features benilla-world/gfx (only where benilla-world has a gfx feature)
 # The default set is check, check-gfx where the gfx feature exists, and app-lib.
 #
 # WOW_DATA is unset for the gates (the data-gated tests skip) unless --with-wow-data is given.
@@ -39,6 +42,7 @@ DEFAULT_FLOOR_GB=8
 DEFAULT_SAMPLE_SECS=20
 DEFAULT_TEST_THREADS=4
 GFX_FEATURE_MANIFEST="crates/benilla/Cargo.toml"
+WORLD_FEATURE_MANIFEST="crates/benilla-world/Cargo.toml"
 
 EXIT_OK=0
 EXIT_FAILED=1
@@ -84,6 +88,8 @@ log_dir="${log_dir:-${TMPDIR:-/tmp}/sync_gates.$name}"
 
 has_gfx=0
 grep -qE '^gfx[[:space:]]*=' "$dir/$GFX_FEATURE_MANIFEST" && has_gfx=1
+has_world_gfx=0
+grep -qE '^gfx[[:space:]]*=' "$dir/$WORLD_FEATURE_MANIFEST" && has_world_gfx=1
 if [ -z "$gates" ]; then
     gates="check"
     [ $has_gfx -eq 1 ] && gates="$gates,check-gfx"
@@ -98,16 +104,21 @@ gate_cmd() {
         check-gfx) echo "cargo check --locked --workspace --all-targets --features benilla/gfx" ;;
         app-lib) echo "cargo test --locked --profile dev-fast -p benilla-app --lib -- --test-threads=$test_threads" ;;
         formats) echo "cargo test --locked --profile dev-fast -p benilla-formats" ;;
+        world) echo "cargo test --locked --profile dev-fast -p benilla-world --lib -- --test-threads=$test_threads" ;;
+        world-gfx) echo "cargo test --locked --profile dev-fast -p benilla-world --features benilla-world/gfx --lib -- --test-threads=$test_threads" ;;
         *) return 1 ;;
     esac
 }
-is_test_gate() { case "$1" in app-lib|formats) return 0 ;; esac; return 1; }
+is_test_gate() { case "$1" in app-lib|formats|world|world-gfx) return 0 ;; esac; return 1; }
 
 IFS=',' read -r -a gate_list <<<"$gates"
 for g in "${gate_list[@]}"; do
     gate_cmd "$g" >/dev/null || { err "unknown gate: $g"; exit $EXIT_USAGE; }
     if [ "$g" = check-gfx ] && [ $has_gfx -eq 0 ]; then
         err "check-gfx: $GFX_FEATURE_MANIFEST has no gfx feature in $name"; exit $EXIT_USAGE
+    fi
+    if [ "$g" = world-gfx ] && [ $has_world_gfx -eq 0 ]; then
+        err "world-gfx: $WORLD_FEATURE_MANIFEST has no gfx feature in $name"; exit $EXIT_USAGE
     fi
 done
 
