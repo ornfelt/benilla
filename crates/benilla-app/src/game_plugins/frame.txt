@@ -443,103 +443,103 @@ schedule PostStartup
   bevy_transform::systems::parallel::propagate_parent_transforms -> bevy_transform::systems::sync_simple_transforms
 
 schedule PostUpdate
-  0 bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
-  1 bevy_ui::accessibility::label_changed
-  2 bevy_ui::accessibility::image_changed
-  3 bevy_ui::accessibility::button_changed
-  4 bevy_ui::stack::ui_stack_system
-    in AmbiguousWithText, Stack
-  5 benilla_world::model_fade::publish_model_alpha
-  6 benilla_app::screen_fade::drive_cover
-  7 bevy_text::font_atlas_set::free_unused_font_atlases_system
-  8 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
-    in ComputeSlices
-  9 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
-    in ComputeSlices
-  10 benilla_app::loading_screen::hold::decide_present_hold
-  11 bevy_core_pipeline::core_3d::check_msaa
-  12 benilla_app::entities::conform::conform_units
-  13 bevy_light::directional_light::validate_shadow_map_size
-  14 benilla_app::creature_anim::lod::gate_rig_animation
-  15 bevy_ecs::apply_deferred@15
-  16 benilla_world::rig_release::reclaim_woken_rigs
+  0 benilla_app::loading_screen::hold::decide_present_hold
+  1 bevy_pbr::deferred::insert_deferred_lighting_pass_id_component
+  2 benilla_world::model_fade::publish_model_alpha
+  3 bevy_ui::accessibility::label_changed
+  4 bevy_ui::accessibility::image_changed
+  5 benilla_app::entities::conform::conform_units
+  6 bevy_ui::accessibility::button_changed
+  7 benilla_app::creature_anim::lod::gate_rig_animation
+  8 bevy_ecs::apply_deferred@8
+  9 benilla_world::rig_release::reclaim_woken_rigs
     in RigReclaim
-  17 bevy_ecs::apply_deferred@17
-  18 benilla_app::target::highlight::apply_highlight
-  19 benilla_world::model_fade::apply_model_alpha_parts
-  20 benilla_world::zfill::sync_zfill_twins
-  21 benilla_world::model_render::lazy::realize_bound
-  22 benilla_world::lighting::prop_probes::publish_prop_probes
-  23 bevy_render::camera::camera_system
+  10 bevy_ecs::apply_deferred@10
+  11 bevy_ui::stack::ui_stack_system
+    in AmbiguousWithText, Stack
+  12 benilla_world::lighting::prop_probes::publish_prop_probes
+  13 bevy_text::font_atlas_set::free_unused_font_atlases_system
+  14 benilla_app::target::highlight::apply_highlight
+  15 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_sprite_change
+    in ComputeSlices
+  16 bevy_sprite_render::texture_slice::computed_slices::compute_slices_on_asset_event
+    in ComputeSlices
+  17 benilla_app::screen_fade::drive_cover
+  18 bevy_core_pipeline::core_3d::check_msaa
+  19 bevy_light::directional_light::validate_shadow_map_size
+  20 benilla_world::model_fade::apply_model_alpha_parts
+  21 benilla_world::zfill::sync_zfill_twins
+  22 bevy_render::camera::camera_system
     in CameraUpdateSystems
+  23 bevy_light::cluster::add_clusters
+    in AddClusters
   24 benilla_app::loading_screen::input::hand_back_the_covered_pointer
   25 benilla_app::loading_screen::hold::hand_back_the_pointer
     in PointerHandBack
-  26 bevy_light::cluster::add_clusters
-    in AddClusters
-  27 benilla_world::doodad_anim::play_carrier_animation
-  28 bevy_ecs::apply_deferred@28
-  29 benilla_world::straddle::sync_straddle_twins
-  30 benilla_world::doodad_anim::reroll_doodad_variation
-  31 benilla_world::doodad_anim::gate_doodad_anim
-  32 bevy_ecs::apply_deferred@32
-  33 bevy_animation::graph::thread_animation_graphs
+  26 benilla_world::doodad_anim::play_carrier_animation
+  27 bevy_ecs::apply_deferred@27
+  28 benilla_world::doodad_anim::reroll_doodad_variation
+  29 benilla_world::doodad_anim::gate_doodad_anim
+  30 bevy_ecs::apply_deferred@30
+  31 bevy_animation::graph::thread_animation_graphs
     in AnimationSystems
-  34 bevy_animation::transition::advance_transitions
+  32 bevy_animation::transition::advance_transitions
     in AnimationSystems
-  35 bevy_animation::advance_animations
+  33 bevy_animation::advance_animations
     in AnimationSystems
-  36 bevy_animation::animate_targets
+  34 bevy_animation::animate_targets
     in AnimationSystems
-  37 bevy_ecs::apply_deferred@37
-  38 bevy_render::mesh::inherit_weights
+  35 bevy_ecs::apply_deferred@35
+  36 bevy_render::mesh::inherit_weights
     in InheritWeightSystems
-  39 bevy_animation::trigger_untargeted_animation_events
+  37 bevy_animation::trigger_untargeted_animation_events
     in AnimationSystems
-  40 benilla_world::rig_anim::pose::evaluate_rig_poses
+  38 benilla_world::rig_anim::pose::evaluate_rig_poses
     in AnimationSystems
-  41 bevy_ecs::apply_deferred@41
-  42 bevy_animation::transition::expire_completed_transitions
+  39 bevy_ecs::apply_deferred@39
+  40 bevy_animation::transition::expire_completed_transitions
     in AnimationSystems
+  41 bevy_text::text::detect_text_needs_rerender<bevy_sprite::text2d::Text2d>
+    in Text2dUpdateSystems
+  42 bevy_sprite::text2d::update_text2d_layout
+    in Text2dUpdateSystems
   43 benilla_app::creature_anim::twist::apply_body_twist
     in PosePost
-  44 bevy_text::text::detect_text_needs_rerender<bevy_sprite::text2d::Text2d>
-    in Text2dUpdateSystems
-  45 bevy_ui::update::propagate_ui_target_cameras
-    in Prepare
-  46 bevy_ecs::apply_deferred@46
-  47 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  48 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  49 bevy_ecs::apply_deferred@49
-  50 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  51 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  52 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  53 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  54 bevy_ecs::apply_deferred@54
-  55 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiTargetCamera, ()>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
-  56 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiRenderTargetInfo, ()>
-    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
-  57 benilla_world::rig_anim::global_seq::apply_global_sequences
+  44 benilla_world::rig_anim::global_seq::apply_global_sequences
     in PosePost
-  58 benilla_world::rig_anim::compose::compose_rig_models
+  45 benilla_world::rig_anim::compose::compose_rig_models
     in RigModelPass
-  59 benilla_app::portrait::glue_booth::seat_on_stage_bones
-  60 bevy_sprite::text2d::update_text2d_layout
-    in Text2dUpdateSystems
+  46 benilla_app::portrait::glue_booth::seat_on_stage_bones
+  47 bevy_ui::update::propagate_ui_target_cameras
+    in Prepare
+  48 bevy_ecs::apply_deferred@48
+  49 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  50 bevy_app::propagate::update_source<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  51 bevy_ecs::apply_deferred@51
+  52 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  53 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiTargetCamera, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  54 bevy_app::propagate::update_removed_limit<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  55 bevy_app::propagate::propagate_inherited<bevy_ui::ui_node::ComputedUiRenderTargetInfo, (), bevy_ecs::hierarchy::ChildOf>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  56 bevy_ecs::apply_deferred@56
+  57 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiTargetCamera, ()>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiTargetCamera> }
+  58 bevy_app::propagate::propagate_output<bevy_ui::ui_node::ComputedUiRenderTargetInfo, ()>
+    in PropagateSet { _p: PhantomData<fn() -> bevy_ui::ui_node::ComputedUiRenderTargetInfo> }
+  59 benilla_world::straddle::sync_straddle_twins
+  60 benilla_world::model_render::lazy::realize_bound
   61 bevy_ecs::apply_deferred@61
-  62 bevy_ui::widget::image::update_image_content_size_system
+  62 bevy_text::text::detect_text_needs_rerender<bevy_ui::widget::text::Text>
+    in Content
+  63 bevy_ui::widget::text::measure_text_system
+    in Content
+  64 bevy_ui::widget::image::update_image_content_size_system
     in AmbiguousWithText, AmbiguousWithUpdateText2dLayout, Content
-  63 bevy_text::text::detect_text_needs_rerender<bevy_ui::widget::text::Text>
-    in Content
-  64 bevy_ui::widget::text::measure_text_system
-    in Content
   65 bevy_ui::layout::ui_layout_system
     in Layout
   66 bevy_ui::widget::viewport::update_viewport_render_target_size
@@ -679,29 +679,29 @@ schedule PostUpdate
   135 benilla_world::liquid::surface::hide_liquid_surfaces
     if <benilla_world::liquid::LiquidPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
   136 benilla_world::lighting::global_light::build_light_data
-  137 bevy_camera::visibility::visibility_propagate_system
+  137 bevy_camera::visibility::reset_view_visibility
     in VisibilityPropagate
   138 bevy_gizmos::light::draw_all_lights
     if <bevy_gizmos::light::LightGizmoPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
   139 bevy_gizmos::light::draw_lights
   140 bevy_ui::accessibility::calc_bounds
   141 bevy_ui::update::update_clipping_system
-  142 bevy_camera::visibility::reset_view_visibility
+  142 benilla_app::nameplates::place_nameplates
+  143 bevy_light::cascade::clear_directional_light_cascades
+    in UpdateDirectionalLightCascades
+  144 bevy_light::cascade::build_directional_light_cascades
+    in UpdateDirectionalLightCascades
+  145 benilla_app::raid_marks::place_raid_marks
+  146 bevy_camera::visibility::visibility_propagate_system
     in VisibilityPropagate
-  143 benilla_app::nameplates::place_nameplates
-  144 bevy_light::cascade::clear_directional_light_cascades
-    in UpdateDirectionalLightCascades
-  145 bevy_light::cascade::build_directional_light_cascades
-    in UpdateDirectionalLightCascades
-  146 benilla_app::raid_marks::place_raid_marks
   147 bevy_camera::visibility::update_frusta
     in UpdateFrusta
   148 benilla_app::quest_markers::re_seat_cards
   149 benilla_world::sky::follow_camera
     in BillboardPlace
-  150 benilla_world::skybox::follow_camera
+  150 benilla_world::clouds::layer::follow_cloud_dome
     in BillboardPlace
-  151 benilla_world::clouds::layer::follow_cloud_dome
+  151 benilla_world::sun::follow::follow_sun
     in BillboardPlace
   152 benilla_world::sun::follow::follow_moons
     in BillboardPlace
@@ -744,46 +744,47 @@ schedule PostUpdate
   176 bevy_ecs::apply_deferred@176
   177 benilla_world::particles::model::update_model_particles
     in BillboardPlace
-  178 bevy_sprite::text2d::calculate_bounds_text2d
-    in CalculateBounds, Text2dUpdateSystems
-  179 bevy_sprite::calculate_bounds_2d
-    in CalculateBounds
-  180 bevy_camera::visibility::calculate_bounds
-    in CalculateBounds
-  181 benilla_world::sun::follow::follow_sun
+  178 benilla_world::skybox::follow_camera
     in BillboardPlace
+  179 bevy_sprite::text2d::calculate_bounds_text2d
+    in CalculateBounds, Text2dUpdateSystems
+  180 bevy_sprite::calculate_bounds_2d
+    in CalculateBounds
+  181 bevy_camera::visibility::calculate_bounds
+    in CalculateBounds
   182 bevy_ecs::apply_deferred@182
-  183 benilla_world::rig_palette::compute_rig_palettes
-  184 benilla_world::rig_rider::write_rig_riders
-  185 benilla_world::rig_palette::publish_rig_palettes
-  186 bevy_camera::visibility::range::check_visibility_ranges
+  183 bevy_camera::visibility::range::check_visibility_ranges
     in CheckVisibility
-  187 bevy_camera::visibility::check_visibility
+  184 bevy_camera::visibility::check_visibility
     in CheckVisibility
-  188 benilla_world::model_render::order::link_m2_batches
-  189 benilla_world::static_gx::bake::flush_static_gx
-  190 benilla_world::static_gx::cull::cull_cells
-  191 benilla_world::static_gx::render::publish_gx_world
-  192 bevy_light::directional_light::update_directional_light_frusta
+  185 benilla_world::model_render::order::link_m2_batches
+  186 benilla_world::static_gx::bake::flush_static_gx
+  187 benilla_world::static_gx::cull::cull_cells
+  188 benilla_world::static_gx::render::publish_gx_world
+  189 bevy_light::directional_light::update_directional_light_frusta
     in UpdateLightFrusta
-  193 bevy_light::cluster::assign::assign_objects_to_clusters
+  190 bevy_light::cluster::assign::assign_objects_to_clusters
     in AssignLightsToClusters
-  194 bevy_ecs::apply_deferred@194
-  195 benilla_world::model_render::order::refresh_m2_links
-  196 bevy_light::spot_light::update_spot_light_frusta
+  191 benilla_world::rig_palette::seat_rig_probes
+  192 benilla_world::rig_palette::compute_rig_palettes
+  193 benilla_world::rig_rider::write_rig_riders
+  194 benilla_world::rig_palette::publish_rig_palettes
+  195 bevy_ecs::apply_deferred@195
+  196 benilla_world::model_render::order::refresh_m2_links
+  197 bevy_light::spot_light::update_spot_light_frusta
     in UpdateLightFrusta
-  197 bevy_light::point_light::update_point_light_frusta
+  198 bevy_light::point_light::update_point_light_frusta
     in UpdateLightFrusta
-  198 bevy_light::check_dir_light_mesh_visibility
-    in CheckLightVisibility
   199 bevy_light::check_point_light_mesh_visibility
     in CheckLightVisibility
-  200 bevy_ecs::apply_deferred@200
-  201 bevy_camera::visibility::mark_newly_hidden_entities_invisible
+  200 bevy_light::check_dir_light_mesh_visibility
+    in CheckLightVisibility
+  201 bevy_ecs::apply_deferred@201
+  202 bevy_camera::visibility::mark_newly_hidden_entities_invisible
     in MarkNewlyHiddenEntitiesInvisible
-  202 bevy_gizmos::aabb::draw_all_aabbs
+  203 bevy_gizmos::aabb::draw_all_aabbs
     if <bevy_gizmos::aabb::AabbGizmoPlugin as bevy_app::plugin::Plugin>::build::{{closure}}
-  203 bevy_gizmos::aabb::draw_aabbs
+  204 bevy_gizmos::aabb::draw_aabbs
   set AddClusters
   set AmbiguousWithText
   set AmbiguousWithUpdateText2dLayout
@@ -850,6 +851,7 @@ schedule PostUpdate
   BillboardPlace -> benilla_world::model_render::order::refresh_m2_links
   BillboardPlace -> benilla_world::rig_palette::compute_rig_palettes
   BillboardPlace -> benilla_world::rig_palette::publish_rig_palettes
+  BillboardPlace -> benilla_world::rig_palette::seat_rig_probes
   BillboardPlace -> benilla_world::rig_rider::write_rig_riders
   CalculateBounds -> CheckVisibility
   CalculateBounds -> bevy_light::check_dir_light_mesh_visibility
@@ -920,6 +922,10 @@ schedule PostUpdate
   RigReclaim -> benilla_world::doodad_anim::play_carrier_animation
   RigReclaim -> benilla_world::doodad_anim::reroll_doodad_variation
   RigReclaim -> benilla_world::model_fade::apply_model_alpha_parts
+  RigReclaim -> benilla_world::rig_palette::compute_rig_palettes
+  RigReclaim -> benilla_world::rig_palette::publish_rig_palettes
+  RigReclaim -> benilla_world::rig_palette::seat_rig_probes
+  RigReclaim -> benilla_world::rig_rider::write_rig_riders
   SystemTypeSet(fn bevy_ecs::system::function_system::FunctionSystem<fn(bevy_ecs::change_detection::params::Res<'_, benilla_world::lighting::WorldTime>, core::option::Option<bevy_ecs::change_detection::params::Res<'_, benilla_world::lighting::LightSampler>>, bevy_ecs::change_detection::params::Res<'_, benilla_world::dev_state::DebugState>, bevy_ecs::system::query::Query<'_, '_, &bevy_transform::components::global_transform::GlobalTransform, bevy_ecs::query::filter::With<benilla_world::view::WorldCamera>>, core::option::Option<bevy_ecs::change_detection::params::Res<'_, benilla_world::world_map::CurrentMap>>, benilla_world::liquid::query::EyeLiquid<'_>, bevy_ecs::change_detection::params::Res<'_, benilla_world::view::Viewer>, core::option::Option<bevy_ecs::change_detection::params::Res<'_, benilla_world::weather::WeatherState>>, bevy_ecs::change_detection::params::Res<'_, benilla_world::view::ViewDistance>, bevy_ecs::change_detection::params::Res<'_, bevy_time::time::Time>, bevy_ecs::change_detection::params::Res<'_, benilla_world::wmo_portal::fog::CameraWmoFog>, bevy_ecs::change_detection::params::ResMut<'_, benilla_world::lighting::resolve::WmoCrossfade>, bevy_ecs::system::system_param::Local<'_, benilla_world::lighting::resolve::ZoneFade>, bevy_ecs::change_detection::params::ResMut<'_, benilla_world::lighting::GameClock>, bevy_ecs::change_detection::params::ResMut<'_, benilla_world::lighting::WowLighting>, bevy_ecs::system::system_param::Local<'_, (core::option::Option<u32>, core::option::Option<u32>)>), (), (), benilla_world::lighting::resolve::update_time_lighting>()) -> benilla_world::lighting::global_light::build_light_data
   UpdateDirectionalLightCascades -> bevy_light::directional_light::update_directional_light_frusta
   UpdateFrusta -> CheckVisibility
@@ -961,6 +967,7 @@ schedule PostUpdate
   benilla_world::rig_anim::compose::finalize_rig_worlds -> benilla_world::billboard::face_billboards
   benilla_world::rig_anim::pose::evaluate_rig_poses -> Propagate@1
   benilla_world::rig_palette::compute_rig_palettes -> benilla_world::rig_rider::write_rig_riders
+  benilla_world::rig_palette::seat_rig_probes -> benilla_world::rig_palette::compute_rig_palettes
   benilla_world::rig_release::reclaim_woken_rigs -> AnimationSystems
   benilla_world::rig_release::reclaim_woken_rigs -> type(benilla_world::straddle::sync_straddle_twins)
   benilla_world::rig_release::reclaim_woken_rigs -> type(benilla_world::zfill::sync_zfill_twins)
