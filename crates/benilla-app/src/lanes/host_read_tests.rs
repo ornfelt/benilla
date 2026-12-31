@@ -77,6 +77,10 @@ const AFTER_THE_PACKETS_IN_THE_REFERENCE: &[(&str, &[&str], &str)] = &[
          `0x616800` → `0x615b10`), frame time, which the reference runs after the packets \
          (`0x420d63` after `0x420d55`); a due packet seats its unit in the handler \
          (`0x7c6420` at `0x618dfc`)"),
+    ("::net::motion::remote::extrapolate_riders", &["Commands net::motion::spline::Spline",
+        "Transform", "net::motion::remote::RemoteMotion"],
+        "dead-reckons the remote players aboard a transport in the same tick, once it has moved \
+         the decks (`0x616820`, then `0x61683b`)"),
     ("::transport::compose_riders", &["Commands net::Embodied", "Transform",
         "net::motion::remote::RemoteMotion"],
         "carries the riders with their decks, which move in the movement tick (event 5's \

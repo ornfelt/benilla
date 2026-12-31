@@ -613,7 +613,9 @@ fn apply_self_move(
             player.airborne_since = Some(time.elapsed_secs() - t);
             player.jump_zspeed = m.jump.map_or(0.0, |j| -j.zspeed);
             player.vel_y = vel_y;
-            player.horiz_vel = wow_to_bevy([xy[0], xy[1], 0.0]);
+            // The tail's heading is the deck's frame's aboard one (`0x7c64b5`).
+            let deck_yaw = player.ride.as_ref().map_or(0.0, |r| r.boat_yaw);
+            player.horiz_vel = Quat::from_rotation_y(deck_yaw) * wow_to_bevy([xy[0], xy[1], 0.0]);
             // Where this arc launched, recovered from the pose it is at now: `z = z₀ + v₀t − ½gt²`.
             player.fall_start_y =
                 player.pos.y - (player.jump_zspeed * t - 0.5 * crate::player::GRAVITY * t * t);

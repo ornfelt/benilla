@@ -37,6 +37,8 @@ pub(super) fn carry(
             player.face_yaw = wrap_pi(player.face_yaw + dyaw);
             player.model_yaw = wrap_pi(player.model_yaw + dyaw);
             cam.yaw = wrap_pi(cam.yaw + dyaw);
+            // A rider's locked heading `+0x68` is in the transport's frame: an arc turns with it.
+            player.horiz_vel = Quat::from_rotation_y(dyaw) * player.horiz_vel;
             // The carrier push (`0x6343b0`), which a lift's tick runs on each mover it carries
             // and a ship's does not ([`crate::transport::Transport::sweeps_riders`]): the rider
             // swept to where the deck takes it, against the world without its game objects. A
@@ -466,6 +468,19 @@ mod tests {
                 },
             )
             .expect("runs")
+    }
+
+    /// A rider's locked heading is in the deck's frame (`+0x68`): an arc turns with the deck, a
+    /// quarter turn here, from north to west.
+    #[test]
+    fn a_jump_turns_with_its_deck() {
+        let ship = crate::transport::Transport::sailing_for_test((0, 1));
+        let p = carried_toward_a_wall(ship, false, 0.0, 0.0, |p| {
+            p.horiz_vel = Vec3::new(0.0, 0.0, -7.0);
+            p.ride.as_mut().unwrap().boat_yaw = -std::f32::consts::FRAC_PI_2;
+        });
+        let v = p.horiz_vel;
+        assert!((v - Vec3::new(-7.0, 0.0, 0.0)).length() < 1.0e-4, "{v}");
     }
 
     /// The carrier push (`0x6343b0`): a lift that carries its rider into a wall stops the rider

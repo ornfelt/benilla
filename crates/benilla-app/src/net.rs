@@ -55,8 +55,8 @@ use motion::{
 // `pub(crate)`: `creature_anim` reads the shuffle latch it produces, and a test runs both.
 pub(crate) use motion::drive_display_facing;
 pub(crate) use motion::{
-    grounded_y, jump_seed, CreatureSwimming, FacingStep, MoveTick, RemoteMotion, Spline,
-    SplineStopped, UnitMoveModes,
+    extrapolate_riders, grounded_y, jump_seed, CreatureSwimming, FacingStep, MoveTick,
+    RemoteMotion, Spline, SplineStopped, UnitMoveModes,
 };
 
 /// The net subsystem: spawns the background IO threads and drives the per-frame event drain.
@@ -155,7 +155,8 @@ impl Plugin for NetPlugin {
                     // After the raw spline Z: re-ground walkers (the client discards a ground
                     // spline's Z); a swimmer keeps its wire Z.
                     ground_clamp_creatures,
-                    // Due relays fire before the extrapolator advances the fresh state.
+                    // Due relays fire before the extrapolator advances the fresh state; a rider's
+                    // step waits for its deck (`crate::transport`).
                     drain_pending_moves,
                     extrapolate_remote_units,
                     // After the movers, so a turn reads the goal's position this frame.
