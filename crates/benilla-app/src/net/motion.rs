@@ -24,11 +24,12 @@ pub(crate) use modes::UnitMoveModes;
 pub(in crate::net) use modes::ROOT_APPLY_WIPE;
 pub(in crate::net) use path_start::{duration_ms, far_stop, from_where_it_stands};
 pub(crate) use relay::{PendingMove, RelayMove};
+pub(crate) use remote::extrapolate_riders;
 pub(crate) use remote::jump_seed;
 #[cfg(test)]
 pub(in crate::net) use remote::RemoteBody;
 pub(in crate::net) use remote::{
-    apply_move, arrival_snap, catch_up, owner_of, trace_relay, MoverWorld, RelayOutcome,
+    apply_move, arrival_snap, catch_up, owner_of, trace_relay, MoverFrame, MoverWorld, RelayOutcome,
 };
 pub(super) use remote::{drain_pending_moves, extrapolate_remote_units};
 pub(crate) use remote::{FallArc, FallHeight, MoveTick, RemoteMotion};
