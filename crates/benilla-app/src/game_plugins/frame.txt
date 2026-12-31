@@ -1488,907 +1488,908 @@ schedule SubstepSchedule
 schedule Update
   0 benilla_app::client_state::publish_world_live
   1 benilla_app::death::drive_death_look
-  2 benilla_app::ui_models::reap_tile_variants
-  3 benilla_app::ui_text::engine::gpu::init
-  4 benilla_app::sound::probe::marker
-  5 benilla_app::ui_taxi::routing::load_taxi_catalogs
-  6 benilla_app::tutorial::on_world_enter
+  2 benilla_app::portrait::test_bake::dump_booth_target
+  3 benilla_app::sound::probe::marker
+  4 benilla_app::ui_taxi::routing::load_taxi_catalogs
+  5 benilla_app::sound::poll_mix_health
+  6 benilla_app::ui_duel::tick_countdown
   7 benilla_app::player::setup::gate_world_camera
-  8 benilla_app::player::camera_saved::load_camera_pose
+  8 benilla_app::tutorial::tick_tutorial_timers
+  9 benilla_app::player::camera_saved::load_camera_pose
     in InWorldGated
-  9 benilla_app::sound::probe::tick
-  10 benilla_app::portrait::glue_booth::drive_create_test
-  11 benilla_app::nameplates::evict_name_meshes
-  12 benilla_app::ui_script::sweep::arm_leaving_world_on_self_create
-  13 benilla_app::account_data::fire_timers
+  10 benilla_app::ui_pass::clear_ui_overlays
+  11 benilla_app::tutorial::on_world_enter
+  12 benilla_app::ui_chat::idle::stamp_input
+  13 benilla_app::sound::toggle_mute
+  14 benilla_app::nameplates::evict_name_meshes
+  15 benilla_app::sound::glue::report_stream_voices
+  16 benilla_app::account_data::fire_timers
     in InWorldGated
-  14 benilla_app::entities::scope_entity_art
-  15 benilla_app::sound::poll_mix_health
-  16 benilla_app::ui_duel::tick_countdown
-  17 benilla_app::entities::evict_display_caches
-  18 benilla_app::tutorial::tick_tutorial_timers
-  19 benilla_app::pipe_warm::run_warm_pass
-  20 benilla_world::terrain_stream::scope_placement_art
-  21 benilla_world::terrain_stream::merge::log_blob_vis
-    if benilla_world::terrain_stream::merge::blob_vis_enabled, benilla_world::schedule::world_is_live
-  22 benilla_app::sound::glue::report_stream_voices
-  23 benilla_world::ffx_glow::ensure_ffx_glow
-  24 benilla_world::liquid::drift::setup_drift
-  25 benilla_app::portrait::light::reap_dead_variants
-  26 benilla_world::wdl::stream_wdl
-    if benilla_world::schedule::world_is_live
-  27 benilla_app::sound::kit::evict_kit_cache
-  28 benilla_world::view::stamp_world_fov
-  29 benilla_app::ui_pass::clear_ui_overlays
-  30 benilla_world::weather::precip::setup_precip
-  31 benilla_app::sound::zone::report_stream_voices
-  32 benilla_app::sound::toggle_mute
-  33 benilla_world::world_map::announce_map_change
-  34 benilla_world::assets::scope_world_art
-  35 benilla_world::assets::evict_world_art
-  36 benilla_world::art_scope::track_art_scope
-  37 benilla_app::target::hover::track_go_pick_parts
-  38 benilla_world::model_render::evict_model_materials
-  39 benilla_world::model_render::scope_model_materials
-  40 benilla_app::portrait::test_bake::dump_booth_target
-  41 benilla_world::model_fade::arm_appear_fade
-  42 benilla_app::ui_models::advance_light_epoch
-  43 benilla_world::rig_palette::census_rig_palettes
-  44 benilla_world::static_gx::render::mark_world_camera
-  45 avian3d::collision::collider::backend::init_collider_constructor_hierarchies
-  46 avian3d::collision::collider::backend::init_collider_constructors
-  47 bevy_pbr::atmosphere::environment::prepare_atmosphere_probe_components
-  48 benilla_app::ui_chat::idle::stamp_input
-  49 benilla_app::ui_script::records::collect_input_records
+  17 benilla_app::ui_models::advance_light_epoch
+  18 benilla_app::target::hover::track_go_pick_parts
+  19 benilla_app::ui_script::glue::skip_unattended_startup_movie
     in UiInput
-  50 benilla_app::bindings::sync_dispatch
+  20 benilla_app::entities::scope_entity_art
+  21 benilla_app::portrait::glue_booth::drive_create_test
+  22 benilla_app::entities::evict_display_caches
+  23 benilla_app::pipe_warm::run_warm_pass
+  24 benilla_world::terrain_stream::scope_placement_art
+  25 benilla_app::sound::probe::tick
+  26 benilla_world::terrain_stream::merge::log_blob_vis
+    if benilla_world::terrain_stream::merge::blob_vis_enabled, benilla_world::schedule::world_is_live
+  27 benilla_app::sound::zone::report_stream_voices
+  28 benilla_world::ffx_glow::ensure_ffx_glow
+  29 benilla_app::portrait::light::reap_dead_variants
+  30 benilla_world::liquid::drift::setup_drift
+  31 benilla_world::wdl::stream_wdl
+    if benilla_world::schedule::world_is_live
+  32 benilla_app::ui_script::sweep::arm_leaving_world_on_self_create
+  33 benilla_app::ui_models::reap_tile_variants
+  34 benilla_world::view::stamp_world_fov
+  35 benilla_world::weather::precip::setup_precip
+  36 benilla_app::ui_script::records::collect_input_records
+    in UiInput
+  37 benilla_world::world_map::announce_map_change
+  38 benilla_world::assets::scope_world_art
+  39 benilla_world::assets::evict_world_art
+  40 benilla_world::art_scope::track_art_scope
+  41 benilla_world::model_render::evict_model_materials
+  42 benilla_world::model_render::scope_model_materials
+  43 benilla_app::sound::kit::evict_kit_cache
+  44 benilla_app::bindings::sync_dispatch
     in BindingHead
-  51 benilla_app::spell::targeting::feed_targeting_to_input
+  45 benilla_app::spell::targeting::feed_targeting_to_input
     in UiInputViews
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  52 benilla_app::bindings::begin_dispatch
+  46 benilla_app::bindings::begin_dispatch
     in BindingHead
-  53 benilla_app::ui_script::glue::skip_unattended_startup_movie
-    in UiInput
-  54 benilla_app::ui_script::input::dispatch_input_records
+  47 benilla_app::ui_script::input::dispatch_input_records
     in Member, UiInput
     if bevy_state::condition::in_state<benilla_app::client_state::ClientState>::{{closure}} || benilla_app::ui_script::glue::glue_ui_up
-  55 benilla_app::bindings::end_dispatch
+  48 benilla_world::model_fade::arm_appear_fade
+  49 benilla_world::rig_palette::census_rig_palettes
+  50 benilla_world::static_gx::render::mark_world_camera
+  51 avian3d::collision::collider::backend::init_collider_constructor_hierarchies
+  52 avian3d::collision::collider::backend::init_collider_constructors
+  53 bevy_pbr::atmosphere::environment::prepare_atmosphere_probe_components
+  54 bevy_sprite_render::tilemap_chunk::update_tilemap_chunk_indices
+  55 bevy_core_pipeline::oit::check_msaa
+  56 benilla_app::ui_text::engine::gpu::init
+  57 bevy_render::view::window::screenshot::trigger_screenshots
+  58 benilla_app::bindings::end_dispatch
     in BindingTail
-  56 benilla_app::cvars::sync_input_cvars
+  59 benilla_app::cvars::sync_input_cvars
     in UiInput
-  57 benilla_app::ui_script::arbitrate_pointer_over_ui
-  58 benilla_app::player::camera::latch_world_mouse
+  60 benilla_app::ui_script::arbitrate_pointer_over_ui
+  61 benilla_app::player::camera::latch_world_mouse
     in InWorldGated, WorldMouse
-  59 benilla_app::player::controller::sample_look
+  62 benilla_app::player::controller::sample_look
     in AnonymousSet(2), InWorldGated, WorldMouse
-  60 benilla_app::player::camera::focus_on_look_edges
+  63 benilla_app::player::camera::focus_on_look_edges
     in AnonymousSet(2), InWorldGated, WorldMouse
-  61 benilla_app::player::press::press_commands
+  64 benilla_app::player::press::press_commands
     in AnonymousSet(2), InWorldGated, WorldMouse
-  62 benilla_app::spell::inflight::local_self_cancel
+  65 benilla_app::spell::inflight::local_self_cancel
     in LocalCancel
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  63 benilla_app::player::press::press_tick
+  66 benilla_app::player::press::press_tick
     in AnonymousSet(2), InWorldGated, WorldMouse
-  64 benilla_app::net::apply::apply_net_updates
+  67 benilla_app::net::apply::apply_net_updates
     in ControlRestore, Net
-  65 benilla_app::net::game_time::tick_game_time
+  68 benilla_app::net::game_time::tick_game_time
     in InWorldGated, Net
-  66 benilla_app::net::game_time::publish_world_time
+  69 benilla_app::net::game_time::publish_world_time
     in Net
-  67 benilla_app::net::motion::spline::sample_splines
-    in Net
-  68 bevy_ecs::apply_deferred@68
-  69 benilla_world::model_fade::apply_despawn_fade
-  70 benilla_app::net::motion::spline::mark_swimming_creatures
+  70 benilla_app::net::motion::spline::sample_splines
     in Net
   71 bevy_ecs::apply_deferred@71
-  72 benilla_world::model_fade::apply_render_fade
-  73 benilla_app::net::motion::spline::ground_clamp_creatures
+  72 benilla_world::model_fade::apply_despawn_fade
+  73 benilla_app::net::motion::spline::mark_swimming_creatures
     in Net
   74 bevy_ecs::apply_deferred@74
-  75 benilla_world::model_fade::retire_unit_appear_fade
-  76 benilla_app::net::motion::remote::drain_pending_moves
+  75 benilla_world::model_fade::apply_render_fade
+  76 benilla_app::net::motion::spline::ground_clamp_creatures
     in Net
   77 bevy_ecs::apply_deferred@77
-  78 benilla_app::net::motion::remote::extrapolate_remote_units
+  78 benilla_world::model_fade::retire_unit_appear_fade
+  79 benilla_app::net::motion::remote::drain_pending_moves
     in Net
-  79 benilla_app::net::send_query_time
+  80 bevy_ecs::apply_deferred@80
+  81 benilla_app::net::motion::remote::extrapolate_remote_units
     in Net
-  80 benilla_app::net::population_pulse
+  82 benilla_app::net::send_query_time
     in Net
-  81 benilla_app::ui_session::feed_interact_npc
+  83 benilla_app::net::population_pulse
     in Net
-  82 bevy_ecs::apply_deferred@82
-  83 benilla_app::net::motion::facing::drive_display_facing
+  84 benilla_app::ui_session::feed_interact_npc
     in Net
-  84 bevy_ecs::apply_deferred@84
-  85 benilla_app::ui_chat::language::feed_default_language
-  86 benilla_app::ui_chat::language::load_language_words
-  87 benilla_app::ui_session::latch::watch_interaction_range
-  88 benilla_app::transport::arm_transports
-  89 benilla_app::glue_session::edges::open_world_on_pick
-  90 benilla_app::glue_session::edges::back_on_logout
+  85 bevy_ecs::apply_deferred@85
+  86 benilla_app::net::motion::facing::drive_display_facing
+    in Net
+  87 bevy_ecs::apply_deferred@87
+  88 benilla_app::ui_chat::language::feed_default_language
+  89 benilla_app::ui_chat::language::load_language_words
+  90 benilla_app::ui_session::latch::watch_interaction_range
+  91 benilla_app::transport::arm_transports
+  92 benilla_app::glue_session::edges::open_world_on_pick
+  93 benilla_app::glue_session::edges::back_on_logout
     in SessionEdges
-  91 benilla_app::glue_session::edges::enter_on_connected
+  94 benilla_app::glue_session::edges::enter_on_connected
     in SessionEdges
-  92 benilla_app::glue_session::edges::back_on_login_refused
+  95 benilla_app::glue_session::edges::back_on_login_refused
     in SessionEdges
-  93 benilla_app::glue_session::roster::apply_roster_policy
+  96 benilla_app::glue_session::roster::apply_roster_policy
     in SessionEdges
-  94 benilla_app::glue_session::edges::back_on_disconnect
+  97 benilla_app::glue_session::edges::back_on_disconnect
     in SessionEdges
-  95 benilla_app::glue_session::reconnect::answer_reconnect
-  96 benilla_app::entities::collision_height::stamp_collision_heights
-  97 benilla_app::entities::stamp_arrivals
-  98 benilla_app::entities::publish_world_units
-  99 benilla_world::wdl::release_wdl_ring
+  98 benilla_app::glue_session::reconnect::answer_reconnect
+  99 benilla_app::entities::collision_height::stamp_collision_heights
+  100 benilla_app::entities::stamp_arrivals
+  101 benilla_app::entities::publish_world_units
+  102 benilla_world::wdl::release_wdl_ring
     if benilla_world::schedule::world_left
-  100 benilla_app::entities::skin_composite::land_skin_composites
-  101 benilla_app::tutorial::run_world_enter_cascade
-  102 benilla_app::tutorial::watch_self
-  103 bevy_ecs::apply_deferred@103
-  104 benilla_app::ui_mail::step_pending_mail
+  103 benilla_app::entities::skin_composite::land_skin_composites
+  104 bevy_app::terminal_ctrl_c_handler::TerminalCtrlCHandlerPlugin::exit_on_flag
+  105 benilla_app::tutorial::run_world_enter_cascade
+  106 benilla_app::tutorial::watch_self
+  107 bevy_ecs::apply_deferred@107
+  108 benilla_app::ui_mail::step_pending_mail
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  105 benilla_app::transport::attach_transport_volumes
-  106 bevy_ecs::apply_deferred@106
-  107 benilla_app::ui_models::forget_dead_vm_tiles
+  109 benilla_app::transport::attach_transport_volumes
+  110 bevy_ecs::apply_deferred@110
+  111 benilla_app::transport::tick_transports
+  112 benilla_app::transport::watch_ridden_transport_map
+  113 avian3d::collider_tree::update::update_moved_collider_aabbs<avian3d::collision::collider::parry::Collider>
+  114 benilla_app::transport::compose_riders
+  115 benilla_app::net::motion::remote::extrapolate_riders
+  116 benilla_app::ui_models::forget_dead_vm_tiles
     in UiFeed
-  108 benilla_app::world_state_ui::drop_world_state_signals
-    in UiFeed
-    if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  109 benilla_app::ui_world_map::drop_landmark_signals
-    in UiFeed
-    if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  110 benilla_app::ui_unit::field_events::drop_field_notices
-    in UiFeed
-    if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  111 benilla_app::ui_battlefield::lane::drop_battlefield_events
+  117 benilla_app::world_state_ui::drop_world_state_signals
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  112 benilla_app::ui_social::lane::drop_social_events
+  118 benilla_app::ui_world_map::drop_landmark_signals
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  113 benilla_app::ui_petition::lane::drop_petition_events
+  119 benilla_app::ui_unit::field_events::drop_field_notices
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  114 benilla_app::ui_items::equip_error::drop_equip_errors
+  120 benilla_app::ui_battlefield::lane::drop_battlefield_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  115 benilla_app::ui_gossip::lane::drop_gossip_events
+  121 benilla_app::ui_social::lane::drop_social_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  116 benilla_app::ui_merchant::lane::drop_merchant_events
+  122 benilla_app::ui_petition::lane::drop_petition_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  117 benilla_app::ui_bank::lane::drop_bank_events
+  123 benilla_app::ui_items::equip_error::drop_equip_errors
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  118 benilla_app::ui_trade::lane::drop_trade_events
+  124 benilla_app::ui_gossip::lane::drop_gossip_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  119 benilla_app::ui_tabard::lane::drop_tabard_events
+  125 benilla_app::ui_merchant::lane::drop_merchant_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  120 benilla_app::ui_tabard::mirror_tabard_preview
-    in UiFeed
-  121 benilla_app::ui_trainer::lane::drop_trainer_events
+  126 benilla_app::ui_bank::lane::drop_bank_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  122 benilla_app::ui_taxi::lane::drop_taxi_events
+  127 benilla_app::ui_trade::lane::drop_trade_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  123 benilla_app::ui_tradeskill::drop_list_rebuilds
+  128 benilla_app::ui_stable::lane::drop_stable_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  124 benilla_app::ui_quest::lane::drop_quest_giver_events
+  129 benilla_app::ui_tabard::lane::drop_tabard_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  125 bevy_sprite_render::tilemap_chunk::update_tilemap_chunk_indices
-  126 benilla_app::ui_stable::lane::drop_stable_events
+  130 benilla_app::ui_tabard::mirror_tabard_preview
+    in UiFeed
+  131 benilla_app::ui_trainer::lane::drop_trainer_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  127 bevy_core_pipeline::oit::check_msaa
-  128 bevy_render::view::window::screenshot::trigger_screenshots
-  129 benilla_app::transport::tick_transports
-  130 benilla_app::transport::watch_ridden_transport_map
-  131 avian3d::collider_tree::update::update_moved_collider_aabbs<avian3d::collision::collider::parry::Collider>
-  132 benilla_app::transport::compose_riders
-  133 bevy_ecs::apply_deferred@133
-  134 benilla_app::transport::ground_deck_riders
-  135 benilla_app::swing_refusal::show_swing_refusal
-  136 benilla_app::minimap::feed_minimap_inside
-    in UiFeed
-  137 benilla_app::minimap::feed_minimap_player_facing
-    in UiFeed
-  138 benilla_app::ui_script::feed_framerate
-    in UiFeed
-  139 benilla_app::ui_script::movie::feed_movie_audio
-    in UiFeed
-  140 benilla_app::ui_unit::views::drop_unit_views
+  132 benilla_app::ui_taxi::lane::drop_taxi_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  141 benilla_app::ui_unit::load_exhaustion_rows
+  133 benilla_app::ui_tradeskill::drop_list_rebuilds
     in UiFeed
-  142 benilla_app::ui_battlefield::drive_battlefield_leash
+    if !benilla_app::ui_script::lifecycle::ingame_ui_up
+  134 benilla_app::ui_quest::lane::drop_quest_giver_events
     in UiFeed
-    if benilla_app::ui_script::lifecycle::ingame_ui_up
-  143 benilla_app::tutorial::stamp_script_triggers
+    if !benilla_app::ui_script::lifecycle::ingame_ui_up
+  135 bevy_ecs::apply_deferred@135
+  136 benilla_app::transport::ground_deck_riders
+  137 benilla_app::swing_refusal::show_swing_refusal
+  138 benilla_app::minimap::feed_minimap_inside
+    in UiFeed
+  139 benilla_app::minimap::feed_minimap_player_facing
+    in UiFeed
+  140 benilla_app::ui_script::feed_framerate
+    in UiFeed
+  141 benilla_app::ui_script::movie::feed_movie_audio
+    in UiFeed
+  142 benilla_app::ui_unit::views::drop_unit_views
+    in UiFeed
+    if !benilla_app::ui_script::lifecycle::ingame_ui_up
+  143 benilla_app::ui_unit::load_exhaustion_rows
+    in UiFeed
+  144 benilla_app::ui_battlefield::drive_battlefield_leash
     in UiFeed
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  144 benilla_app::ui_gm_ticket::feed_gm_ticket
+  145 benilla_app::tutorial::stamp_script_triggers
     in UiFeed
-  145 benilla_app::ui_social::feed::feed_social
+    if benilla_app::ui_script::lifecycle::ingame_ui_up
+  146 benilla_app::ui_gm_ticket::feed_gm_ticket
     in UiFeed
-  146 benilla_app::ui_char::feed_skill_tiers
+  147 benilla_app::ui_social::feed::feed_social
     in UiFeed
-  147 benilla_app::ui_reputation::drop_reputation_log
+  148 benilla_app::ui_char::feed_skill_tiers
+    in UiFeed
+  149 benilla_app::ui_reputation::drop_reputation_log
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  148 benilla_app::ui_action::cooldown_lane::drop_cooldown_log<benilla_app::spell::cooldowns::Cooldowns>
+  150 benilla_app::ui_action::cooldown_lane::drop_cooldown_log<benilla_app::spell::cooldowns::Cooldowns>
     in AnonymousSet(4), UiFeed
-  149 benilla_app::ui_action::cooldown_lane::drop_cooldown_log<benilla_app::ui_pet::PetBar>
+  151 benilla_app::ui_action::cooldown_lane::drop_cooldown_log<benilla_app::ui_pet::PetBar>
     in AnonymousSet(4), UiFeed
-  150 benilla_app::spell::targeting::publish_picks_self
+  152 benilla_app::spell::targeting::publish_picks_self
     in UiFeed
-  151 benilla_app::spell::targeting::corpse::publish_corpse_pick
+  153 benilla_app::spell::targeting::corpse::publish_corpse_pick
     in UiFeed
-  152 benilla_app::spell::targeting::pick::publish_unit_pick
+  154 benilla_app::spell::targeting::pick::publish_unit_pick
     in UiFeed
-  153 benilla_app::spell::targeting::pick::publish_go_pick
+  155 benilla_app::spell::targeting::pick::publish_go_pick
     in UiFeed
-  154 benilla_app::ui_net::feed_net_stats
+  156 benilla_app::ui_net::feed_net_stats
     in UiFeed
-  155 benilla_app::ui_cast::views::drop_cast_views
-    in UiFeed
-    if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  156 benilla_app::item_lane::drop_item_runs
+  157 benilla_app::ui_cast::views::drop_cast_views
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  157 benilla_app::ui_unit::warn_sideless_template
+  158 benilla_app::item_lane::drop_item_runs
+    in UiFeed
+    if !benilla_app::ui_script::lifecycle::ingame_ui_up
+  159 benilla_app::ui_aura::trace_player_auras
     in UnitFeed
-  158 benilla_app::ui_aura::trace_player_auras
+  160 benilla_app::ui_unit::warn_sideless_template
     in UnitFeed
-  159 benilla_app::ui_mail::lane::drop_mail_events
+  161 benilla_app::ui_mail::lane::drop_mail_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  160 benilla_app::ui_item_text::drop_unheard
+  162 benilla_app::ui_item_text::drop_unheard
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  161 benilla_app::ui_loot::drop_loot_steps
+  163 benilla_app::ui_loot::drop_loot_steps
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  162 benilla_app::ui_loot_roll::lane::drop_roll_events
+  164 benilla_app::ui_loot_roll::lane::drop_roll_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  163 benilla_app::ui_quest_log::drop_quest_events
+  165 benilla_app::ui_quest_log::drop_quest_events
     in UiFeed
     if !benilla_app::ui_script::lifecycle::ingame_ui_up
-  164 benilla_app::screenshot::report_captures
+  166 benilla_app::screenshot::report_captures
     in UiFeed
-  165 benilla_app::minimap::ping::feed_minimap_player
+  167 benilla_app::minimap::ping::feed_minimap_player
     in UiFeed
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  166 benilla_app::ui_tooltip::drive_mouseover_tooltip
+  168 benilla_app::ui_tooltip::drive_mouseover_tooltip
     in MouseoverPublish, UnitFeed
-  167 benilla_app::ui_action::feed::feed_actions
+  169 benilla_app::ui_action::feed::feed_actions
     in UnitFeed
-  168 benilla_app::ui_items::feed::feed_item_stats
+  170 benilla_app::ui_items::feed::feed_item_stats
     in UnitFeed
-  169 benilla_app::ui_items::feed::feed_random_properties
+  171 benilla_app::ui_items::feed::feed_random_properties
     in UnitFeed
-  170 benilla_app::ui_items::lock_openers::feed_lock_rows
+  172 benilla_app::ui_items::lock_openers::feed_lock_rows
     in UnitFeed
-  171 benilla_app::minimap::blips::drive_blip_tooltip
+  173 benilla_app::minimap::blips::drive_blip_tooltip
     in UiFeed
-  172 benilla_app::ui_script::demo_unit_feed
+  174 benilla_app::ui_script::demo_unit_feed
     in UiFeed
     if benilla_app::ui_script::capture_ui_active
-  173 bevy_app::terminal_ctrl_c_handler::TerminalCtrlCHandlerPlugin::exit_on_flag
-  174 benilla_app::poi_marker::expire_marker
-  175 benilla_app::lanes::fire_in_order
+  175 benilla_app::poi_marker::expire_marker
+  176 benilla_app::lanes::fire_in_order
     in UiLanes
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  176 benilla_app::player::camera::apply_late_look_calls
+  177 benilla_app::player::camera::apply_late_look_calls
     in InWorldGated, UiLanes
-  177 benilla_app::ui_chat::frames::tee_shown_lines
+  178 benilla_app::ui_chat::frames::tee_shown_lines
     in UiLanes
-  178 benilla_app::ui_billing::poll_play_time
+  179 benilla_app::ui_billing::poll_play_time
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  179 benilla_app::ui_script::extract::tick_script
+  180 benilla_app::ui_script::extract::tick_script
     in UiTick
-  180 benilla_app::ui_script::copy_host_clock
+  181 benilla_app::ui_script::copy_host_clock
     in UiTick
-  181 benilla_app::vplates::seed_plate_hover
+  182 benilla_app::vplates::seed_plate_hover
     in UiTick
-  182 benilla_app::minimap::feed_minimap_art
+  183 benilla_app::minimap::feed_minimap_art
     in UiDrain
-  183 benilla_app::ui_gm_ticket::send_gm_reasks
+  184 benilla_app::ui_gm_ticket::send_gm_reasks
     in UiDrain
-  184 benilla_app::ui_world_map::dev_map_jump
-  185 benilla_app::cvars::sync_cvars
+  185 benilla_app::ui_world_map::dev_map_jump
+  186 benilla_app::cvars::sync_cvars
     in UiDrain
-  186 benilla_app::ui_party::feed::drain_party
+  187 benilla_app::ui_party::feed::drain_party
     in UiDrain
-  187 benilla_app::ui_honor::feed_name_line_strings
-  188 benilla_app::ui_chat::away::reconcile_afk_mirror
+  188 benilla_app::ui_honor::feed_name_line_strings
+  189 benilla_app::ui_chat::away::reconcile_afk_mirror
     in InWorldGated, UiDrain
-  189 benilla_app::video::drain_restart_gx
+  190 benilla_app::video::drain_restart_gx
     in UiDrain
-  190 benilla_app::ui_chat::away::movement_clears_afk
+  191 benilla_app::ui_chat::away::movement_clears_afk
     in InWorldGated, UiDrain
-  191 benilla_app::video::apply_present_mode
+  192 benilla_app::video::apply_present_mode
     in UiDrain
-  192 benilla_app::video::apply_window_mode
+  193 benilla_app::video::apply_window_mode
     in UiDrain
-  193 benilla_app::ui_chat::idle::idle_handler
+  194 benilla_app::ui_chat::idle::idle_handler
     in InWorldGated, UiDrain
-  194 benilla_app::ui_chat::input::drain_chat_input
+  195 benilla_app::ui_chat::input::drain_chat_input
     in ChatDrain, InWorldGated, UiDrain
-  195 benilla_app::player::embody::maintain_embodiment
+  196 benilla_app::player::embody::maintain_embodiment
     in Input
-  196 benilla_app::player::wire_in::release_on_session_end
+  197 benilla_app::player::wire_in::release_on_session_end
     in Input
-  197 benilla_app::player::server_ride::drive_self_ride
+  198 benilla_app::player::server_ride::drive_self_ride
     in InWorldGated, Input
     if !bevy_ecs::schedule::condition::common_conditions::resource_exists<benilla_app::run_mode::CaptureMode>
-  198 benilla_app::player::land::land_here
+  199 benilla_app::player::land::land_here
     in InWorldGated, Input
-  199 benilla_app::player::scoped_view::apply_scoped_view
+  200 benilla_app::player::scoped_view::apply_scoped_view
     in InWorldGated, Input
-  200 benilla_app::player::view_subject::publish_view_subject
+  201 benilla_app::player::view_subject::publish_view_subject
     in InWorldGated, Input
-  201 benilla_app::player::follow::steer_follow
+  202 benilla_app::player::follow::steer_follow
     in InWorldGated, Input
-  202 benilla_app::player::approach::steer_approach
+  203 benilla_app::player::approach::steer_approach
     in InWorldGated, Input
-  203 bevy_ecs::apply_deferred@203
-  204 benilla_app::player::mirror_mover_collision_height
+  204 bevy_ecs::apply_deferred@204
+  205 benilla_app::player::mirror_mover_collision_height
     in Input
-  205 benilla_app::player::controller::control
+  206 benilla_app::player::controller::control
     in InWorldGated, Input, PlayerControlSet
     if !bevy_ecs::schedule::condition::common_conditions::resource_exists<benilla_app::run_mode::CaptureMode>
-  206 benilla_app::go_anim::publish_ghost_door_exclusions
+  207 benilla_app::go_anim::publish_ghost_door_exclusions
     in Input
-  207 bevy_ecs::apply_deferred@207
-  208 benilla_app::transport::stamp_ride_frames
-  209 benilla_app::camera_shake::apply_camera_shake
+  208 bevy_ecs::apply_deferred@208
+  209 benilla_app::transport::stamp_ride_frames
+  210 benilla_app::camera_shake::apply_camera_shake
     in Input
     if !bevy_ecs::schedule::condition::common_conditions::resource_exists<benilla_app::run_mode::CaptureMode>
-  210 benilla_app::cinematic::take_stop
+  211 benilla_app::cinematic::take_stop
     in Input
-  211 benilla_app::cinematic::take_trigger
+  212 benilla_app::cinematic::take_trigger
     in Input
-  212 benilla_app::cinematic::start_pending
+  213 benilla_app::cinematic::start_pending
     in Input
-  213 benilla_app::cinematic::drive
+  214 benilla_app::cinematic::drive
     in Input
-  214 benilla_app::cinematic::feed_ui
+  215 benilla_app::cinematic::feed_ui
     in Input
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  215 benilla_app::cinematic::drive_letterbox
+  216 benilla_app::cinematic::drive_letterbox
     in Input
-  216 benilla_app::ui_chat::channels::walk_when_cinematic_ends
+  217 benilla_app::ui_chat::channels::walk_when_cinematic_ends
     in Input
-  217 benilla_world::view::publish_camera_pose
+  218 benilla_world::view::publish_camera_pose
     in CameraPoseSet
-  218 benilla_world::wmo_portal::interior::track_unit_interiors
+  219 benilla_world::wmo_portal::interior::track_unit_interiors
     in WmoPvsSet
-  219 benilla_world::wmo_portal::interior::track_area_interior
+  220 benilla_world::wmo_portal::interior::track_area_interior
     in WmoPvsSet
-  220 benilla_world::wmo_portal::interior::track_current_interior
+  221 benilla_world::wmo_portal::interior::track_current_interior
     in WmoPvsSet
-  221 benilla_world::wmo_portal::compute_wmo_pvs
+  222 benilla_world::wmo_portal::compute_wmo_pvs
     in WmoPvsSet
-  222 benilla_app::ui_chat::channels::end_session_channels_on_disconnect
-  223 benilla_app::ui_chat::channels::arm_zone_channel_walk
+  223 benilla_app::ui_chat::channels::end_session_channels_on_disconnect
+  224 benilla_app::ui_chat::channels::arm_zone_channel_walk
     in InWorldGated
-  224 benilla_app::blob_shadow::sync_shadows
-  225 benilla_app::player::world_focus::publish_viewer
+  225 benilla_app::blob_shadow::sync_shadows
+  226 benilla_app::player::world_focus::publish_viewer
     in Member, WorldFocusSet
-  226 benilla_app::player::world_focus::publish_view_focus
+  227 benilla_app::player::world_focus::publish_view_focus
     in Member, WorldFocusSet
-  227 benilla_app::sound::update_audio_listener
-    in Stream
-  228 benilla_app::sound::feed_music_suppression
+  228 benilla_app::sound::update_audio_listener
     in Stream
   229 benilla_app::sound::vocal::build_vocal_table
     in Stream
   230 benilla_app::area_trigger::check_area_triggers
     in InWorldGated, Stream
-  231 benilla_world::terrain_stream::release_world
+  231 benilla_app::sound::feed_music_suppression
+    in Stream
+  232 benilla_world::terrain_stream::release_world
     in Stream
     if benilla_world::schedule::world_left
-  232 bevy_ecs::apply_deferred@232
-  233 benilla_world::terrain_stream::queries::update_current_area
+  233 bevy_ecs::apply_deferred@233
+  234 benilla_world::terrain_stream::queries::update_current_area
     in AreaAuthoritySet
-  234 benilla_world::liquid::query::detect_submersion
+  235 benilla_world::liquid::query::detect_submersion
     in SubmersionVerdict
-  235 benilla_world::ffx_glow::sync_haze
-  236 benilla_world::straddle::band_instances
-  237 benilla_world::ffx_glow::sync_wave
-  238 benilla_app::blob_shadow::clear_shadows
+  236 benilla_world::ffx_glow::sync_haze
+  237 benilla_world::straddle::band_instances
+  238 benilla_world::ffx_glow::sync_wave
+  239 benilla_app::blob_shadow::clear_shadows
     if !benilla_app::blob_shadow::shadow_lod_on
-  239 benilla_app::blob_shadow::update_shadows
+  240 benilla_app::blob_shadow::update_shadows
     if benilla_app::blob_shadow::shadow_lod_on
-  240 benilla_world::model_forms::furnish_model_forms
+  241 benilla_world::model_forms::furnish_model_forms
     in Stream
-  241 benilla_world::terrain_stream::stream_terrain
+  242 benilla_world::terrain_stream::stream_terrain
     in AnonymousSet(0), Stream
-  242 bevy_ecs::apply_deferred@242
-  243 benilla_world::terrain_stream::await_reads_and_attach
+  243 bevy_ecs::apply_deferred@243
+  244 benilla_world::terrain_stream::await_reads_and_attach
     in AnonymousSet(0), Stream
-  244 benilla_world::terrain_stream::spawn_streamed_tiles
+  245 benilla_world::terrain_stream::spawn_streamed_tiles
     in AnonymousSet(0), Stream
-  245 bevy_ecs::apply_deferred@245
-  246 benilla_world::terrain_stream::collider::attach_inner_colliders
+  246 bevy_ecs::apply_deferred@246
+  247 benilla_world::terrain_stream::collider::attach_inner_colliders
     in AnonymousSet(0), Stream
-  247 bevy_ecs::apply_deferred@247
-  248 benilla_world::terrain_stream::furnish::furnish_tile_cells
+  248 bevy_ecs::apply_deferred@248
+  249 benilla_world::terrain_stream::furnish::furnish_tile_cells
     in AnonymousSet(0), Stream
-  249 bevy_ecs::apply_deferred@249
-  250 benilla_world::terrain_stream::lod::update_terrain_lod
+  250 bevy_ecs::apply_deferred@250
+  251 benilla_world::terrain_stream::lod::update_terrain_lod
     in AnonymousSet(0), Stream
-  251 benilla_world::terrain_stream::spawn::spawn_loaded_placements
+  252 benilla_world::terrain_stream::spawn::spawn_loaded_placements
     in AnonymousSet(0), Stream
-  252 benilla_world::terrain_stream::rescatter_clutter
+  253 bevy_ecs::apply_deferred@253
+  254 benilla_world::terrain_stream::weld::flush_hull_welds
+    in AnonymousSet(0), Stream
+  255 bevy_ecs::apply_deferred@255
+  256 benilla_world::terrain_stream::merge::flush_static_merge
+    in AnonymousSet(0), Stream
+  257 benilla_world::terrain_stream::rescatter_clutter
     in Stream
-  253 benilla_world::model_render::classify_water_side
-  254 benilla_world::weather::precip::gate_weather_indoors
-  255 benilla_world::liquid::drift::simulate_drift
-  256 bevy_ecs::apply_deferred@256
-  257 benilla_world::terrain_stream::weld::flush_hull_welds
+  258 benilla_world::model_render::classify_water_side
+  259 benilla_world::weather::precip::gate_weather_indoors
+  260 benilla_world::liquid::drift::simulate_drift
+  261 bevy_ecs::apply_deferred@261
+  262 benilla_world::terrain_stream::sync_interior_volumes
     in AnonymousSet(0), Stream
-  258 bevy_ecs::apply_deferred@258
-  259 benilla_world::terrain_stream::merge::flush_static_merge
+  263 benilla_world::terrain_stream::residency::publish_terrain_residency
     in AnonymousSet(0), Stream
-  260 bevy_ecs::apply_deferred@260
-  261 benilla_world::terrain_stream::sync_interior_volumes
-    in AnonymousSet(0), Stream
-  262 benilla_world::terrain_stream::residency::publish_terrain_residency
-    in AnonymousSet(0), Stream
-  263 benilla_app::player::world_focus::release_post_snap_hold
+  264 benilla_app::player::world_focus::release_post_snap_hold
     in Member, WorldFocusSet
-  264 benilla_app::creature_anim::breath::classify_breath
-  265 benilla_app::target::hover_probe::aim_frame
+  265 benilla_app::creature_anim::breath::classify_breath
+  266 benilla_app::target::hover_probe::aim_frame
     in TargetUpdate
-  266 benilla_app::target::hover::update_pick_occlusion
+  267 benilla_app::target::hover::update_pick_occlusion
     in TargetUpdate
-  267 benilla_app::target::hover::update_hover
+  268 benilla_app::target::hover::update_hover
     in TargetUpdate
-  268 benilla_app::target::hover::update_hovered_object
+  269 benilla_app::target::hover::update_hovered_object
     in TargetUpdate
-  269 benilla_app::target::cursor_mode::classify_cursor
+  270 benilla_app::target::cursor_mode::classify_cursor
     in TargetUpdate
-  270 benilla_app::player::world_focus::publish_caster_outdoors
+  271 benilla_app::player::world_focus::publish_caster_outdoors
     in Member
-  271 benilla_app::spell::targeting::cursor::drive_targeting_cursor
+  272 benilla_app::spell::targeting::cursor::drive_targeting_cursor
     in TargetUpdate
-  272 benilla_app::target::reticle::update_reticle
+  273 benilla_app::target::reticle::update_reticle
     in TargetUpdate
-  273 benilla_app::target::click::act_on_arrival
+  274 benilla_app::target::click::act_on_arrival
     in TargetUpdate
-  274 benilla_app::script_calls::bind_arrival_picks
+  275 benilla_app::script_calls::bind_arrival_picks
     in TargetUpdate
-  275 benilla_app::ui_action::drain::drain_arrival_casts
+  276 benilla_app::ui_action::drain::drain_arrival_casts
     in TargetUpdate
-  276 benilla_app::ui_action::drain::attack_nearest_probe
+  277 benilla_app::ui_action::drain::attack_nearest_probe
     in TargetUpdate
-  277 benilla_app::target::flash::drive_flash
+  278 benilla_app::target::flash::drive_flash
     in TargetUpdate
-  278 benilla_app::target::scan::remember_last_enemy
+  279 benilla_app::target::scan::remember_last_enemy
     in TargetUpdate
-  279 benilla_app::target::ring::update_ring
+  280 benilla_app::target::ring::update_ring
     in TargetUpdate
-  280 benilla_app::cursor::drive_displayed_cursor
-  281 benilla_app::death::poll_corpse
+  281 benilla_app::cursor::drive_displayed_cursor
+  282 benilla_app::death::poll_corpse
     in InWorldGated
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  282 benilla_app::area::feed_zone_events
-  283 benilla_app::ui_dialog_verbs::poll_area_spirit_healer
+  283 benilla_app::area::feed_zone_events
+  284 benilla_app::ui_dialog_verbs::poll_area_spirit_healer
     in InWorldGated
     if benilla_app::ui_script::lifecycle::ingame_ui_up
-  284 benilla_app::ui_dialog_verbs::drain_meeting_stone_joins
-  285 benilla_app::vplates::drive_vplates
+  285 benilla_app::ui_dialog_verbs::drain_meeting_stone_joins
+  286 benilla_app::vplates::drive_vplates
     in VPlateSet
-  286 benilla_app::chat_bubble::drive_bubbles
+  287 benilla_app::chat_bubble::drive_bubbles
     in BubbleSet
-  287 benilla_app::minimap::feed_minimap_arrows
-  288 benilla_app::ui_world_map::feed_world_map
-  289 benilla_app::ui_chat::bubbles::feed_bubbles
-  290 benilla_app::sound::zone::lua_music
+  288 benilla_app::minimap::feed_minimap_arrows
+  289 benilla_app::ui_world_map::feed_world_map
+  290 benilla_app::ui_chat::bubbles::feed_bubbles
+  291 benilla_app::sound::zone::lua_music
     in UiDrain
-  291 benilla_app::sound::ui::drain_ui_sounds
+  292 benilla_app::sound::ui::drain_ui_sounds
     in UiDrain
-  292 benilla_app::sound::ui::play_item_gesture_sounds
+  293 benilla_app::sound::ui::play_item_gesture_sounds
     in UiDrain
-  293 benilla_app::sound::ui::play_loot_pickup_sounds
+  294 benilla_app::sound::ui::play_loot_pickup_sounds
     in UiDrain
-  294 benilla_app::sound::ui::play_auto_equip_sounds
+  295 benilla_app::sound::ui::play_auto_equip_sounds
     in UiDrain
-  295 benilla_app::sound::message::play_message_sounds
+  296 benilla_app::sound::message::play_message_sounds
     in UiDrain
-  296 benilla_app::ui_models::sync_tiles
+  297 benilla_app::ui_models::sync_tiles
     in UiDrain
-  297 benilla_app::ui_script::glue_mgr::drive_glue_mgr
+  298 benilla_app::ui_script::glue_mgr::drive_glue_mgr
     in UiDrain
-  298 benilla_app::bindings::drain_binding_requests
+  299 benilla_app::bindings::drain_binding_requests
     in UiDrain
-  299 benilla_app::ui_logout::exit_on_logout_complete
+  300 benilla_app::ui_logout::exit_on_logout_complete
     in UiDrain
-  300 benilla_app::ui_dressup::compose_dressup
+  301 benilla_app::ui_dressup::compose_dressup
     in UiDrain
-  301 benilla_app::ui_macro::save_dirty_macros
+  302 benilla_app::ui_macro::save_dirty_macros
     in UiDrain
-  302 benilla_app::ui_items::feed::copy_suffix_template
+  303 benilla_app::ui_items::feed::copy_suffix_template
     in UiDrain
-  303 benilla_app::ui_chat::settings::watch_chat_looks
+  304 benilla_app::ui_chat::settings::watch_chat_looks
     in InWorldGated, UiDrain
-  304 benilla_app::ui_chat::settings::save_chat_looks
+  305 benilla_app::ui_chat::settings::save_chat_looks
     in InWorldGated, UiDrain
-  305 benilla_app::ui_layout::watch_layout
+  306 benilla_app::ui_layout::watch_layout
     in InWorldGated, UiDrain
-  306 benilla_app::screenshot::ask_for_captures
+  307 benilla_app::screenshot::ask_for_captures
     in UiDrain
-  307 bevy_ecs::apply_deferred@307
-  308 benilla_app::ui_models::dump_atlas
-  309 benilla_app::ui_layout::save_layout
+  308 bevy_ecs::apply_deferred@308
+  309 benilla_app::ui_models::dump_atlas
+  310 benilla_app::ui_layout::save_layout
     in InWorldGated, UiDrain
-  310 benilla_app::ui_script::glue_scene::feed_stock_glue_preview
+  311 benilla_app::ui_script::glue_scene::feed_stock_glue_preview
     in GluePreviewFeed
-  311 benilla_app::ui_script::server_alert::open_launched
-  312 benilla_app::ui_script::server_alert::open_addon_launched
-  313 bevy_ecs::apply_deferred@313
-  314 benilla_app::ui_script::movie::upload_movie_pictures
+  312 benilla_app::ui_script::server_alert::open_launched
+  313 benilla_app::ui_script::server_alert::open_addon_launched
+  314 bevy_ecs::apply_deferred@314
+  315 benilla_app::ui_script::movie::upload_movie_pictures
     in UiPaint
-  315 benilla_app::ui_script::extract::paint_script
+  316 benilla_app::ui_script::extract::paint_script
     in UiPaint
-  316 benilla_app::ui_panes::feed_character_panes
-  317 benilla_app::creature_anim::edits::flush_unit_edits
+  317 benilla_app::ui_panes::feed_character_panes
+  318 benilla_app::creature_anim::edits::flush_unit_edits
     in End
-  318 benilla_app::pipe_warm::warm_ui_quad_lane
-    in UiQuadAppend
-  319 benilla_app::minimap::probe_minimap_widget
-    in UiQuadAppend
-  320 benilla_app::minimap::emit_minimap
-    in UiQuadAppend
-  321 benilla_app::ui_models::compose_tiles
-    in UiQuadAppend
-  322 benilla_app::combat_text::melee_impact_text
-    in UiQuadAppend
-  323 benilla_app::combat_text::missile_miss_text
-    in UiQuadAppend
-  324 benilla_app::combat_text::float_combat_text
-    in UiQuadAppend
-  325 bevy_ecs::apply_deferred@325
-  326 benilla_app::portrait::feed_gx_aspect
-  327 benilla_app::world_backdrop::track_render_size
-  328 benilla_app::world_backdrop::retarget_world_camera
-  329 benilla_app::ui_gamma::stamp_lane_gamma
-  330 benilla_app::sound::money::play_coin_on_coinage_change
-  331 benilla_app::sound::glue::hand_off_glue_music
-  332 benilla_app::sound::kit::apply_kit_debug
-  333 benilla_app::sound::apply_focus_gate
-  334 benilla_app::portrait::bump_model_revision
-  335 benilla_app::sound::glue::drive_glue_music_requests
-  336 benilla_app::sound::glue::watch_glue_music
-  337 benilla_app::nameplates::drive_nameplates
-  338 benilla_app::cursor::track_pointer_device
-  339 benilla_app::cursor::other::drive
-  340 benilla_app::ui_loot::resolve_loot_kneel
-  341 benilla_app::glue_session::login::answer_glue
+  319 bevy_ecs::apply_deferred@319
+  320 benilla_app::portrait::feed_gx_aspect
+  321 benilla_app::world_backdrop::track_render_size
+  322 benilla_app::world_backdrop::retarget_world_camera
+  323 benilla_app::ui_gamma::stamp_lane_gamma
+  324 benilla_app::sound::money::play_coin_on_coinage_change
+  325 benilla_app::sound::glue::hand_off_glue_music
+  326 benilla_app::sound::kit::apply_kit_debug
+  327 benilla_app::sound::apply_focus_gate
+  328 benilla_app::portrait::bump_model_revision
+  329 benilla_app::sound::glue::drive_glue_music_requests
+  330 benilla_app::sound::glue::watch_glue_music
+  331 benilla_app::nameplates::drive_nameplates
+  332 benilla_app::cursor::track_pointer_device
+  333 benilla_app::cursor::other::drive
+  334 benilla_app::ui_loot::resolve_loot_kneel
+  335 benilla_app::glue_session::login::answer_glue
     in LoginPolicy
-  342 benilla_app::creature_anim::spell_visual::route_cast_visuals
-  343 benilla_app::quest_markers::query::query_statuses
-  344 benilla_app::sound::apply_master_volume
-  345 benilla_app::sound::movie::drive_movie_audio
-  346 benilla_world::water_fx::emit_water_foam
+  336 benilla_app::creature_anim::spell_visual::route_cast_visuals
+  337 benilla_app::quest_markers::query::query_statuses
+  338 benilla_world::water_fx::emit_water_foam
     in Present, WaterFoamSet
-  347 benilla_app::camera_shake::fire_shakes
+  339 benilla_app::camera_shake::fire_shakes
     in AnonymousSet(1), Present
-  348 benilla_app::camera_shake::fire_kit_shakes
+  340 benilla_app::camera_shake::fire_kit_shakes
     in AnonymousSet(1), Present
-  349 benilla_app::footprints::spawn_footprints
+  341 benilla_app::footprints::spawn_footprints
     in Present
-  350 benilla_app::go_anim::seed_wire_go_state
+  342 benilla_app::go_anim::seed_wire_go_state
     in Present
-  351 benilla_app::go_anim::open_go_lid
+  343 benilla_app::go_anim::open_go_lid
     in Present
-  352 benilla_app::go_anim::close_go_lid
+  344 benilla_app::go_anim::close_go_lid
     in Present
-  353 benilla_app::go_anim::retire_transient_anim
+  345 benilla_app::go_anim::retire_transient_anim
     in Present
-  354 benilla_app::doodad_events::fire_doodad_anim_events
+  346 benilla_app::doodad_events::fire_doodad_anim_events
     in Present
-  355 benilla_app::sound::liquid_loop::silence_liquid_loops
+  347 benilla_app::sound::liquid_loop::silence_liquid_loops
     in Present
     if !benilla_app::sound::liquid_loop::liquid_sounds_on
-  356 bevy_ecs::apply_deferred@356
-  357 benilla_app::world_backdrop::claim_backdrop
-  358 benilla_app::portrait::test_bake::sync_test_portraits
-  359 benilla_app::raid_marks::drive_raid_marks
-  360 benilla_app::cursor::other::drive_pointer
-  361 benilla_app::glue_session::login::drive_policy
+  348 bevy_ecs::apply_deferred@348
+  349 benilla_app::world_backdrop::claim_backdrop
+  350 benilla_app::portrait::test_bake::sync_test_portraits
+  351 benilla_app::raid_marks::drive_raid_marks
+  352 benilla_app::cursor::other::drive_pointer
+  353 benilla_app::glue_session::login::drive_policy
     in LoginPolicy
-  362 benilla_app::glue_session::login::to_select_on_auth
+  354 benilla_app::glue_session::login::to_select_on_auth
     in LoginPolicy
-  363 benilla_app::glue_session::login::drive_quit
+  355 benilla_app::glue_session::login::drive_quit
     in LoginPolicy
-  364 benilla_app::glue_session::roster::enter_run_pick
-  365 benilla_app::glue_session::login::debug_login_shot
-  366 benilla_app::creature_anim::spell_visual::arm_loot_fx
-  367 benilla_app::creature_anim::spell_visual::arm_level_up_fx
-  368 benilla_app::creature_anim::spell_visual::arm_mount_poof_fx
-  369 benilla_app::creature_anim::spell_visual::arm_aura_state_fx
-  370 benilla_app::quest_markers::sync_markers
-  371 benilla_app::glue_session::logout_smoke::debug_logout_smoke
-  372 benilla_app::glue_session::roundtrip::debug_glue_roundtrip
+  356 benilla_app::glue_session::roster::enter_run_pick
+  357 benilla_app::glue_session::login::debug_login_shot
+  358 benilla_app::creature_anim::spell_visual::arm_loot_fx
+  359 benilla_app::creature_anim::spell_visual::arm_level_up_fx
+  360 benilla_app::creature_anim::spell_visual::arm_mount_poof_fx
+  361 benilla_app::creature_anim::spell_visual::arm_aura_state_fx
+  362 benilla_app::quest_markers::sync_markers
+  363 benilla_app::glue_session::logout_smoke::debug_logout_smoke
+  364 benilla_app::glue_session::roundtrip::debug_glue_roundtrip
     if benilla_app::glue_session::roundtrip::enabled
-  373 benilla_app::glue_session::realm_smoke::debug_realm_smoke
+  365 benilla_app::glue_session::realm_smoke::debug_realm_smoke
     if benilla_app::glue_session::realm_smoke::enabled
-  374 benilla_app::go_anim::drive_go_anim
+  366 benilla_app::go_anim::drive_go_anim
     in Present
-  375 benilla_app::go_anim::drive_go_collision
+  367 benilla_app::go_anim::drive_go_collision
     in Present
-  376 benilla_app::sound::liquid_loop::drive_liquid_loops
+  368 benilla_app::sound::liquid_loop::drive_liquid_loops
     in Present
     if benilla_app::sound::liquid_loop::liquid_sounds_on
-  377 benilla_app::sound::zone::server_sounds
+  369 benilla_app::sound::zone::server_sounds
     in AnonymousSet(3), Present
-  378 benilla_app::sound::zone::zone_audio
+  370 benilla_app::sound::zone::zone_audio
     in AnonymousSet(3), Present
-  379 benilla_app::sound::cinematic::drive_narration
+  371 benilla_app::sound::cinematic::drive_narration
     in Present
     if bevy_ecs::schedule::condition::common_conditions::resource_exists<benilla_app::sound::kit::SoundKits>
-  380 benilla_app::sound::gameobject::go_display_sounds
+  372 benilla_app::sound::gameobject::go_display_sounds
     in Present
-  381 benilla_app::sound::anim_events::route_anim_events
+  373 benilla_app::sound::anim_events::route_anim_events
     in Present
-  382 benilla_app::sound::emitter_pool::release_emitters_on_despawn
+  374 benilla_app::sound::emitter_pool::release_emitters_on_despawn
     in Present
-  383 benilla_app::sound::emitter_pool::pump_emitters
+  375 benilla_app::sound::emitter_pool::pump_emitters
     in Present
-  384 bevy_ecs::apply_deferred@384
-  385 benilla_app::portrait::clear_portrait_caches
-  386 benilla_app::portrait::drain::mark_portraits
-  387 benilla_app::portrait::drain::drain_portraits
-  388 benilla_app::portrait::sync_portraits
-  389 benilla_app::creature_anim::spell_visual::arm_morph_latch
-  390 benilla_app::creature_anim::spell_visual::replay_morph_kit
-  391 benilla_app::creature_anim::blood::blood_spurts
-  392 benilla_app::creature_anim::env_damage::hard_landing_dust
-  393 benilla_app::creature_anim::emote_anim::emote_to_anim
-  394 benilla_app::creature_anim::gesture::drive_gestures
-  395 benilla_app::creature_anim::flourish_to_anim
-  396 benilla_app::creature_anim::driver::drive_animations
-  397 benilla_app::quest_markers::build_markers
-  398 benilla_app::net::objects::update::release_unheld
+  376 bevy_ecs::apply_deferred@376
+  377 benilla_app::portrait::clear_portrait_caches
+  378 benilla_app::portrait::drain::mark_portraits
+  379 benilla_app::portrait::drain::drain_portraits
+  380 benilla_app::portrait::sync_portraits
+  381 benilla_app::creature_anim::spell_visual::arm_morph_latch
+  382 benilla_app::creature_anim::spell_visual::replay_morph_kit
+  383 benilla_app::creature_anim::blood::blood_spurts
+  384 benilla_app::creature_anim::env_damage::hard_landing_dust
+  385 benilla_app::creature_anim::emote_anim::emote_to_anim
+  386 benilla_app::creature_anim::gesture::drive_gestures
+  387 benilla_app::creature_anim::flourish_to_anim
+  388 benilla_app::creature_anim::driver::drive_animations
+  389 benilla_app::quest_markers::build_markers
+  390 benilla_app::net::objects::update::release_unheld
     in Present
-  399 benilla_app::sound::kit::pump_channels
+  391 benilla_app::sound::kit::pump_channels
     in Present
-  400 benilla_app::sound::spell::route_spell_kit_sounds
+  392 benilla_app::sound::spell::route_spell_kit_sounds
     in Present
-  401 benilla_app::sound::missile::route_missile_sounds
+  393 benilla_app::sound::missile::route_missile_sounds
     in Present
-  402 benilla_app::sound::creature::death_vocals
+  394 benilla_app::sound::creature::death_vocals
     in Present
-  403 benilla_app::sound::creature::creature_anim_vocals
+  395 benilla_app::sound::creature::creature_anim_vocals
     in Present
-  404 benilla_app::sound::creature::ai_reaction_vocals
+  396 benilla_app::sound::creature::ai_reaction_vocals
     in Present
-  405 benilla_app::sound::creature::pet_talk_vocals
+  397 benilla_app::sound::creature::pet_talk_vocals
     in Present
-  406 benilla_app::sound::creature::pet_dismiss_sounds
+  398 benilla_app::sound::creature::pet_dismiss_sounds
     in Present
-  407 benilla_app::sound::creature::fall_landing_vocals
+  399 benilla_app::sound::creature::fall_landing_vocals
     in Present
-  408 benilla_app::sound::creature::creature_body_loops
+  400 benilla_app::sound::creature::creature_body_loops
     in Present
-  409 benilla_app::sound::combat::combat_sounds
+  401 benilla_app::sound::combat::combat_sounds
     in Present
-  410 benilla_app::sound::footsteps::footstep_sounds
+  402 benilla_app::sound::footsteps::footstep_sounds
     in Present
-  411 benilla_app::sound::death_thud::death_thud_sounds
+  403 benilla_app::sound::death_thud::death_thud_sounds
     in Present
-  412 benilla_app::sound::mount::dismount_sounds
+  404 benilla_app::sound::mount::dismount_sounds
     in Present
-  413 benilla_app::sound::water::water_splashes
+  405 benilla_app::sound::water::water_splashes
     in Present
-  414 benilla_app::sound::weather::track_weather_kit
+  406 benilla_app::sound::weather::track_weather_kit
     in Present
-  415 benilla_app::sound::emote::emote_sounds
+  407 benilla_app::sound::emote::emote_sounds
     in Present
-  416 benilla_app::sound::greeting::play_select_greetings
+  408 benilla_app::sound::greeting::play_select_greetings
     in Present
-  417 benilla_app::sound::greeting::play_window_greetings
+  409 benilla_app::sound::greeting::play_window_greetings
     in Present
-  418 benilla_app::sound::greeting::stop_on_despawn
+  410 benilla_app::sound::greeting::stop_on_despawn
     in Present
-  419 benilla_app::sound::reverb::zone_reverb
-    in Present
-    if benilla_app::sound::world_audio_live
-  420 benilla_app::sound::interior::resolve_interior
+  411 benilla_app::sound::reverb::zone_reverb
     in Present
     if benilla_app::sound::world_audio_live
-  421 benilla_app::sound::sheathe::sheathe_sounds
+  412 benilla_app::sound::interior::resolve_interior
     in Present
-  422 benilla_app::loading_screen::release_interface_on_arrival
+    if benilla_app::sound::world_audio_live
+  413 benilla_app::sound::sheathe::sheathe_sounds
     in Present
-  423 benilla_app::loading_screen::drive_loading_screen
+  414 benilla_app::loading_screen::release_interface_on_arrival
     in Present
-  424 benilla_app::loading_screen::route::draw_route
+  415 benilla_app::loading_screen::drive_loading_screen
     in Present
-  425 benilla_app::loading_screen::fit_loading_area
+  416 benilla_app::loading_screen::route::draw_route
     in Present
-  426 bevy_ecs::apply_deferred@426
-  427 benilla_app::portrait::glue_booth::sync_glue_scene
-  428 benilla_app::weapon_trail::fire_weapon_trails
-  429 benilla_app::creature_anim::driver::grip::drive_hand_grip
-  430 benilla_app::creature_anim::events::fire_anim_events
-  431 benilla_app::creature_anim::impact::route_swing_impacts
-  432 benilla_app::creature_anim::drive_nock_latch
-  433 benilla_app::quest_markers::pose_markers
-  434 benilla_app::quest_markers::bake_seat_scale
-  435 benilla_app::go_anim::fire_go_anim_events
+  417 benilla_app::loading_screen::fit_loading_area
     in Present
-  436 benilla_world::view::stamp_near_clip
-  437 benilla_world::weather::weather_tick
+  418 bevy_ecs::apply_deferred@418
+  419 benilla_app::portrait::glue_booth::sync_glue_scene
+  420 benilla_app::weapon_trail::fire_weapon_trails
+  421 benilla_app::creature_anim::driver::grip::drive_hand_grip
+  422 benilla_app::creature_anim::events::fire_anim_events
+  423 benilla_app::creature_anim::impact::route_swing_impacts
+  424 benilla_app::creature_anim::drive_nock_latch
+  425 benilla_app::quest_markers::pose_markers
+  426 benilla_app::quest_markers::bake_seat_scale
+  427 benilla_app::go_anim::fire_go_anim_events
+    in Present
+  428 benilla_world::view::stamp_near_clip
+  429 benilla_world::weather::weather_tick
     in WeatherTick
-  438 benilla_world::lighting::resolve::update_time_lighting
+  430 benilla_world::lighting::resolve::update_time_lighting
     in LightingResolveSet
-  439 benilla_world::lighting::resolve::apply_sky_backdrop
+  431 benilla_world::lighting::resolve::apply_sky_backdrop
     in LightingResolveSet
-  440 benilla_world::clouds::tick_clouds
+  432 benilla_world::clouds::tick_clouds
     in LightingConsumeSet
-  441 benilla_world::interior::classify_entity_interior
+  433 benilla_world::interior::classify_entity_interior
     in LightingConsumeSet
-  442 benilla_world::ffx_glow::sync_gain
+  434 benilla_world::ffx_glow::sync_gain
     in LightingConsumeSet
-  443 benilla_world::skybox::resolve_camera_skybox
+  435 benilla_world::skybox::resolve_camera_skybox
     in SkyboxResolve
-  444 benilla_world::skybox::build_skybox
+  436 benilla_world::skybox::build_skybox
     in SkyboxResolve
-  445 benilla_world::sky::update_sky_colors
+  437 benilla_world::sky::update_sky_colors
     in LightingConsumeSet
-  446 benilla_world::weather::precip::simulate_precip
-  447 benilla_world::clutter::remesh_on_cutout_change
-  448 benilla_app::game_tip::drive_game_tip
-  449 benilla_app::ui_script::record_world_frame_time
+  438 benilla_world::weather::precip::simulate_precip
+  439 benilla_world::clutter::remesh_on_cutout_change
+  440 benilla_app::game_tip::drive_game_tip
+  441 benilla_app::ui_script::record_world_frame_time
     if bevy_state::condition::in_state<benilla_app::client_state::ClientState>::{{closure}}
-  450 bevy_ecs::apply_deferred@450
-  451 benilla_world::entity_shade::detect_shade_reclaims
-  452 benilla_world::entity_shade::update_ground_shade
-  453 benilla_world::entity_shade::census_shade_marks
-  454 benilla_world::clutter::stream_chunk_clutter
-  455 benilla_app::portrait::glue_booth::sync_glue_booth
-  456 benilla_world::skybox::apply_skybox_visibility
+  442 bevy_ecs::apply_deferred@442
+  443 benilla_world::entity_shade::detect_shade_reclaims
+  444 benilla_world::entity_shade::update_ground_shade
+  445 benilla_world::entity_shade::census_shade_marks
+  446 benilla_world::clutter::stream_chunk_clutter
+  447 benilla_app::portrait::glue_booth::sync_glue_booth
+  448 benilla_world::skybox::apply_skybox_visibility
     in SkyboxResolve
-  457 benilla_world::sky::apply_sky_visibility
-  458 benilla_world::clouds::layer::apply_cloud_visibility
-  459 benilla_app::ranged_flex::flex_ranged_props
-  460 benilla_app::ranged_flex::reset_ranged_props_on_unnock
-  461 benilla_app::creature_anim::breath::fire_breath
-  462 benilla_app::entities::chain_beam::spawn_chain_beams
+  449 benilla_world::sky::apply_sky_visibility
+  450 benilla_world::clouds::layer::apply_cloud_visibility
+  451 benilla_app::ranged_flex::flex_ranged_props
+  452 benilla_app::ranged_flex::reset_ranged_props_on_unnock
+  453 benilla_app::creature_anim::breath::fire_breath
+  454 benilla_app::entities::chain_beam::spawn_chain_beams
     in EntityVisualsSet
-  463 benilla_app::entities::equipment::resolve::resolve_corpse_equipment
+  455 benilla_app::entities::equipment::resolve::resolve_corpse_equipment
     in EntityVisualsSet
-  464 benilla_app::entities::equipment::resolve::resolve_equipment
+  456 benilla_app::entities::equipment::resolve::resolve_equipment
+    in EntityVisualsSet
+  457 benilla_world::sun::apply_celestial_visibility
+  458 bevy_ecs::apply_deferred@458
+  459 benilla_world::clutter::evict_clutter_geometry
+  460 benilla_world::clutter::scope_clutter_geometry
+  461 benilla_app::portrait::glue_booth::sync_glue_ffx
+  462 benilla_app::portrait::glue_booth::pillarbox_glue_scene
+  463 benilla_app::portrait::glue_booth::sync_glue_pet
+  464 benilla_app::entities::live_display::refresh_live_display
     in EntityVisualsSet
   465 bevy_ecs::apply_deferred@465
-  466 benilla_world::clutter::evict_clutter_geometry
-  467 benilla_world::clutter::scope_clutter_geometry
-  468 benilla_app::portrait::glue_booth::sync_glue_ffx
-  469 benilla_app::portrait::glue_booth::pillarbox_glue_scene
-  470 benilla_app::portrait::glue_booth::sync_glue_pet
-  471 benilla_app::entities::live_display::refresh_live_display
+  466 benilla_app::entities::live_display::heal_rig_starved
     in EntityVisualsSet
-  472 bevy_ecs::apply_deferred@472
-  473 benilla_app::entities::live_display::heal_rig_starved
-    in EntityVisualsSet
-  474 benilla_app::portrait::glue_booth::pace_glue_clock
-  475 bevy_ecs::apply_deferred@475
-  476 benilla_world::doodad_anim::mat_anim::sample_mat_anim
-  477 benilla_app::portrait::booth::push_booth_mat_alpha
-  478 benilla_world::model_render::visibility::apply_model_visibility
+  467 benilla_app::portrait::glue_booth::pace_glue_clock
+  468 bevy_ecs::apply_deferred@468
+  469 benilla_world::doodad_anim::mat_anim::sample_mat_anim
+  470 benilla_app::portrait::booth::push_booth_mat_alpha
+  471 benilla_world::model_render::visibility::apply_model_visibility
     in ModelVisSet
-  479 benilla_world::model_render::park::park_hidden_parts
-  480 benilla_world::model_render::visibility::trace_model_visibility
-  481 benilla_world::doodad_anim::mat_anim::tick_anim_materials
+  472 benilla_world::model_render::park::park_hidden_parts
+  473 benilla_world::model_render::visibility::trace_model_visibility
+  474 benilla_world::doodad_anim::mat_anim::tick_anim_materials
     in MatAnimTick
-  482 benilla_world::doodad_anim::mat_anim::matanim_probe
-  483 benilla_app::creature_anim::spell_visual::replay_rebuilt_kit_sounds
+  475 benilla_world::doodad_anim::mat_anim::matanim_probe
+  476 benilla_app::creature_anim::spell_visual::replay_rebuilt_kit_sounds
     in EntityVisualsSet
-  484 benilla_app::entities::spell_fx::resolve_spell_fx
+  477 benilla_app::entities::spell_fx::resolve_spell_fx
     in EntityVisualsSet
-  485 benilla_app::entities::apply_unit_mat_alpha
-  486 benilla_app::aura_visual::refresh_base_alpha
-  487 bevy_ecs::apply_deferred@487
-  488 benilla_world::rig_release::release_parked_rigs
-  489 benilla_world::doodad_anim::lazy::reap_parked_rigs
-  490 benilla_app::aura_visual::drain_aura_procs
-  491 benilla_app::entities::missile::move_missiles
+  478 benilla_app::entities::apply_unit_mat_alpha
+  479 benilla_app::aura_visual::refresh_base_alpha
+  480 bevy_ecs::apply_deferred@480
+  481 benilla_world::rig_release::release_parked_rigs
+  482 benilla_world::doodad_anim::lazy::reap_parked_rigs
+  483 benilla_app::aura_visual::drain_aura_procs
+  484 benilla_app::entities::missile::move_missiles
+    in EntityVisualsSet
+  485 bevy_ecs::apply_deferred@485
+  486 benilla_app::aura_visual::apply_aura_alpha
+  487 benilla_app::aura_visual::apply_aura_tint
+  488 benilla_app::aura_visual::apply_aura_anim_rate
+  489 benilla_app::entities::missile::tend_stuck_missiles
+    in EntityVisualsSet
+  490 bevy_ecs::apply_deferred@490
+  491 benilla_app::entities::missile::spawn_missiles
     in EntityVisualsSet
   492 bevy_ecs::apply_deferred@492
-  493 benilla_app::aura_visual::apply_aura_alpha
-  494 benilla_app::aura_visual::apply_aura_tint
-  495 benilla_app::aura_visual::apply_aura_anim_rate
-  496 benilla_app::entities::missile::tend_stuck_missiles
+  493 benilla_app::entities::dest_fx::tick_shard_emitters
     in EntityVisualsSet
-  497 bevy_ecs::apply_deferred@497
-  498 benilla_app::entities::missile::spawn_missiles
+  494 benilla_app::entities::dest_fx::spawn_ground_bursts
     in EntityVisualsSet
-  499 bevy_ecs::apply_deferred@499
-  500 benilla_app::entities::dest_fx::tick_shard_emitters
+  495 benilla_app::entities::dest_fx::arm_ground_effects
     in EntityVisualsSet
-  501 benilla_app::entities::dest_fx::spawn_ground_bursts
-    in EntityVisualsSet
-  502 benilla_app::entities::dest_fx::arm_ground_effects
-    in EntityVisualsSet
-  503 bevy_ecs::apply_deferred@503
-  504 benilla_app::entities::update_display_models
+  496 bevy_ecs::apply_deferred@496
+  497 benilla_app::entities::update_display_models
     in DisplayBuildSet, EntityVisualsSet
-  505 benilla_app::entities::attach::preview::build_dressup_preview
+  498 benilla_app::entities::attach::preview::build_dressup_preview
     in EntityVisualsSet
-  506 benilla_app::entities::attach::attach_entity_visuals
+  499 benilla_app::entities::attach::attach_entity_visuals
     in EntityVisualsSet
-  507 bevy_ecs::apply_deferred@507
-  508 benilla_app::entities::wmo_props::resolve_wmo_gameobject_props
+  500 bevy_ecs::apply_deferred@500
+  501 benilla_app::entities::wmo_props::resolve_wmo_gameobject_props
+    in EntityVisualsSet
+  502 bevy_ecs::apply_deferred@502
+  503 benilla_app::entities::wmo_props::spawn_wmo_gameobject_props
+    in EntityVisualsSet
+  504 bevy_ecs::apply_deferred@504
+  505 benilla_app::entities::equipment::spawn::attach_held_items
+    in EntityVisualsSet
+  506 bevy_ecs::apply_deferred@506
+  507 benilla_app::entities::spell_fx::attach_spell_fx
+    in EntityVisualsSet
+  508 benilla_app::entities::item_glow::attach_item_glows
     in EntityVisualsSet
   509 bevy_ecs::apply_deferred@509
-  510 benilla_app::entities::wmo_props::spawn_wmo_gameobject_props
+  510 benilla_app::entities::spell_fx::tend_world_plants
     in EntityVisualsSet
-  511 bevy_ecs::apply_deferred@511
-  512 benilla_app::entities::equipment::spawn::attach_held_items
+  511 benilla_app::entities::dest_fx::attach_ground_fx_models
+    in EntityVisualsSet
+  512 benilla_app::entities::missile::attach_missile_models
     in EntityVisualsSet
   513 bevy_ecs::apply_deferred@513
-  514 benilla_app::entities::spell_fx::attach_spell_fx
+  514 benilla_app::entities::spell_fx::tick_fx_tint
     in EntityVisualsSet
-  515 benilla_app::entities::item_glow::attach_item_glows
+  515 benilla_app::entities::spell_fx::fire_fx_anim_events
     in EntityVisualsSet
-  516 bevy_ecs::apply_deferred@516
-  517 benilla_app::entities::spell_fx::tend_world_plants
+  516 benilla_app::entities::spell_fx::lifecycle::advance_fx_anim
     in EntityVisualsSet
-  518 benilla_app::entities::dest_fx::attach_ground_fx_models
+  517 bevy_ecs::apply_deferred@517
+  518 benilla_app::entities::corpse::pose_corpses
     in EntityVisualsSet
-  519 benilla_app::entities::missile::attach_missile_models
+  519 benilla_app::entities::attach::redress::redress_player_looks
     in EntityVisualsSet
   520 bevy_ecs::apply_deferred@520
-  521 benilla_app::entities::spell_fx::tick_fx_tint
+  521 benilla_app::entities::mount::reseat_mounts
     in EntityVisualsSet
-  522 benilla_app::entities::spell_fx::fire_fx_anim_events
+  522 bevy_ecs::apply_deferred@522
+  523 benilla_app::entities::live_display::tick_scale_ease
     in EntityVisualsSet
-  523 benilla_app::entities::spell_fx::lifecycle::advance_fx_anim
-    in EntityVisualsSet
-  524 bevy_ecs::apply_deferred@524
-  525 benilla_app::entities::corpse::pose_corpses
-    in EntityVisualsSet
-  526 benilla_app::entities::attach::redress::redress_player_looks
-    in EntityVisualsSet
-  527 bevy_ecs::apply_deferred@527
-  528 benilla_app::entities::mount::reseat_mounts
-    in EntityVisualsSet
-  529 bevy_ecs::apply_deferred@529
-  530 benilla_app::entities::live_display::tick_scale_ease
-    in EntityVisualsSet
-  531 benilla_app::player::camera::apply_self_model_fade
+  524 benilla_app::player::camera::apply_self_model_fade
     if !bevy_ecs::schedule::condition::common_conditions::resource_exists<benilla_app::run_mode::CaptureMode>
-  532 bevy_ecs::apply_deferred@532
-  533 benilla_app::combat_log::on_missile_miss
-  534 benilla_app::portrait::panes::sync_panes
+  525 benilla_app::sound::apply_master_volume
+  526 benilla_app::sound::movie::drive_movie_audio
+  527 bevy_ecs::apply_deferred@527
+  528 benilla_app::combat_log::on_missile_miss
+  529 benilla_app::portrait::panes::sync_panes
     in PaneSync
-  535 bevy_ecs::apply_deferred@535
-  536 benilla_app::portrait::log_booth_pose
-  537 benilla_app::portrait::booth::face_booth_billboards
-  538 benilla_app::portrait::gate_booth_cameras
-  539 bevy_ecs::apply_deferred@539
-  540 benilla_app::portrait::panes::compose_panes
+  530 bevy_ecs::apply_deferred@530
+  531 benilla_app::portrait::log_booth_pose
+  532 benilla_app::portrait::booth::face_booth_billboards
+  533 benilla_app::portrait::gate_booth_cameras
+  534 benilla_app::pipe_warm::warm_ui_quad_lane
+    in UiQuadAppend
+  535 benilla_app::minimap::probe_minimap_widget
+    in UiQuadAppend
+  536 benilla_app::minimap::emit_minimap
+    in UiQuadAppend
+  537 benilla_app::ui_models::compose_tiles
+    in UiQuadAppend
+  538 benilla_app::combat_text::melee_impact_text
+    in UiQuadAppend
+  539 benilla_app::combat_text::missile_miss_text
+    in UiQuadAppend
+  540 benilla_app::combat_text::float_combat_text
+    in UiQuadAppend
+  541 bevy_ecs::apply_deferred@541
+  542 benilla_app::portrait::panes::compose_panes
     in PaneComposite, UiQuadAppend
-  541 benilla_app::ui_pass::rebuild_ui_mesh
-  542 benilla_app::minimap::composite::drive_composite
   543 benilla_app::game_tip::paint_game_tip
-  544 benilla_world::sun::apply_celestial_visibility
-  545 bevy_window::system::close_when_requested
+  544 benilla_app::ui_pass::rebuild_ui_mesh
+  545 benilla_app::minimap::composite::drive_composite
+  546 bevy_window::system::close_when_requested
   set AnonymousSet(0)
     if benilla_world::schedule::world_is_live
   set AnonymousSet(1)
@@ -3203,6 +3204,8 @@ schedule Update
   benilla_app::net::game_time::tick_game_time -> benilla_app::net::game_time::publish_world_time
   benilla_app::net::motion::remote::drain_pending_moves -> benilla_app::net::motion::remote::extrapolate_remote_units
   benilla_app::net::motion::remote::extrapolate_remote_units -> benilla_app::net::motion::facing::drive_display_facing
+  benilla_app::net::motion::remote::extrapolate_riders -> Input
+  benilla_app::net::motion::remote::extrapolate_riders -> Resume
   benilla_app::net::motion::spline::ground_clamp_creatures -> benilla_app::net::motion::remote::drain_pending_moves
   benilla_app::net::motion::spline::mark_swimming_creatures -> benilla_app::net::motion::spline::ground_clamp_creatures
   benilla_app::net::motion::spline::sample_splines -> benilla_app::net::motion::spline::mark_swimming_creatures
@@ -3475,6 +3478,7 @@ schedule Update
   type(benilla_app::spell::targeting::publish_picks_self) -> PassLink(27)
   type(benilla_app::swing_refusal::show_swing_refusal) -> PassLink(12)
   type(benilla_app::target::cursor_mode::classify_cursor) -> PassLink(75)
+  type(benilla_app::transport::compose_riders) -> benilla_app::net::motion::remote::extrapolate_riders
   type(benilla_app::tutorial::on_world_enter) -> benilla_app::tutorial::watch_self
   type(benilla_app::tutorial::run_world_enter_cascade) -> benilla_app::tutorial::watch_self
   type(benilla_app::tutorial::stamp_script_triggers) -> PassLink(20)
