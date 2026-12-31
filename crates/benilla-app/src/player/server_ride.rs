@@ -77,6 +77,8 @@ pub(super) fn drive_self_ride(
             Option<&SplineStopped>,
             Option<&mut MovementState>,
             Option<&mut BodyTwist>,
+            // The body's facings while it is not ours to steer.
+            Option<&crate::net::DisplayFacing>,
         ),
         With<Embodied>,
     >,
@@ -86,9 +88,12 @@ pub(super) fn drive_self_ride(
         player.server_riding = false;
         return;
     }
-    let Ok((entity, mut transform, spline, stopped, motion, twist)) = q.single_mut() else {
+    let Ok((entity, mut transform, spline, stopped, motion, twist, display)) = q.single_mut()
+    else {
         return;
     };
+    // The mover's own facing, which the server is told: the drawn one may still be turning to it.
+    let facing = display.map_or_else(|| yaw_of(transform.rotation), |d| d.raw());
     // A teleport since last frame (a taxi landing beats our spline's end) voids the ride and owes
     // no ack: vmangos ignores a spline-done while teleporting (`MovementHandler.cpp:819-820`), and
     // mirroring the stale spline would undo the snap.
@@ -187,7 +192,7 @@ pub(super) fn drive_self_ride(
                 transform.translation.y = y;
             }
             player.pos = transform.translation;
-            player.face_yaw = yaw_of(transform.rotation);
+            player.face_yaw = facing;
             player.model_yaw = player.face_yaw;
             player.server_riding = false;
             player.move_flags = 0;
@@ -229,7 +234,7 @@ pub(super) fn drive_self_ride(
             let _ = net.0.send(ClientCommand::MoveSplineDone {
                 flags: 0,
                 pos: bevy_to_wow(transform.translation),
-                orientation: yaw_of(transform.rotation),
+                orientation: facing,
                 spline_id: id,
             });
         }

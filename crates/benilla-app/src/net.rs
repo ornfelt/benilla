@@ -55,8 +55,8 @@ use motion::{
 // `pub(crate)`: `creature_anim` reads the shuffle latch it produces, and a test runs both.
 pub(crate) use motion::drive_display_facing;
 pub(crate) use motion::{
-    extrapolate_riders, grounded_y, jump_seed, CreatureSwimming, FacingStep, MoveTick,
-    RemoteMotion, Spline, SplineStopped, UnitMoveModes,
+    extrapolate_riders, grounded_y, jump_seed, CreatureSwimming, DisplayFacing, FacingStep,
+    MoveTick, RemoteMotion, Spline, SplineStopped, UnitMoveModes,
 };
 
 /// The net subsystem: spawns the background IO threads and drives the per-frame event drain.
@@ -159,14 +159,22 @@ impl Plugin for NetPlugin {
                     // step waits for its deck (`crate::transport`).
                     drain_pending_moves,
                     extrapolate_remote_units,
-                    // After the movers, so a turn reads the goal's position this frame.
-                    drive_display_facing,
                 )
                     .chain()
                     .in_set(WorldStage::Net),
                 // `ui_session::feed_interact_npc` seats itself inside this chain, after
                 // `apply_net_updates` and before `drive_display_facing`, so the `"npc"` token is
                 // current when a window's show handler reads it.
+            )
+            // After every mover, a rider on its deck too, so a turn reads this frame's facings and
+            // positions, as the per-unit update follows the movement tick.
+            .add_systems(
+                Update,
+                drive_display_facing
+                    .after(WorldStage::Net)
+                    .after_ignore_deferred(extrapolate_riders)
+                    .before(WorldStage::Input)
+                    .before(crate::vm_pass::VmPass::Resume),
             )
             // Not part of the movement chain above: the hourly time query, after the self create
             // has claimed the mover.
@@ -243,6 +251,24 @@ pub(crate) fn current_speed(s: &MoveSpeeds, flags: u32) -> f32 {
         return s.run_back.min(s.run);
     }
     s.run
+}
+
+/// A mover's turn, rad/s, left positive, from its move flags (`0x7c5c50`): its turn rate by the turn
+/// bit, left first, three quarters of it while it translates or falls (`flags & 0x200f`).
+pub(crate) fn current_turn(s: &MoveSpeeds, flags: u32) -> f32 {
+    use crate::creature_anim::move_flags as f;
+    let turn = if flags & f::TURN_LEFT != 0 {
+        s.turn_rate
+    } else if flags & f::TURN_RIGHT != 0 {
+        -s.turn_rate
+    } else {
+        return 0.0;
+    };
+    if flags & (f::ANY_MOVE | f::FALLING) != 0 {
+        turn * crate::player::TURN_RATE_MOVING
+    } else {
+        turn
+    }
 }
 
 /// A streamed object's descriptor fields, seeded by the create block and merged with each

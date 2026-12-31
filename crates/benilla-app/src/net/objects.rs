@@ -20,9 +20,9 @@ use benilla_world::vis_chain::VisChainOnly;
 
 use super::motion::{
     catch_up, create_spline, duration_ms as path_duration_ms, far_stop, from_where_it_stands,
-    gameobject_rotation, monster_move_spline, pose_transform, resolve_facing, ridden_create_path,
-    set_raw_facing, smoothed, snap_from_three_yards, trace_create_spline, trace_move_snap,
-    wire_yaw, write_pose, HeldSpline, MoverWorld, SplineStopped, ROOT_APPLY_WIPE,
+    gameobject_rotation, monster_move_spline, place_unit, pose_transform, resolve_facing,
+    ridden_create_path, set_raw_facing, smoothed, snap_from_three_yards, trace_create_spline,
+    trace_move_snap, wire_yaw, write_pose, HeldSpline, MoverWorld, SplineStopped, ROOT_APPLY_WIPE,
 };
 use super::{
     ActiveMover, FieldChanged, Guid, GuidIndex, NetCommands, NetEntity, NetHandlerApp, ObjectStore,
@@ -785,14 +785,10 @@ fn on_monster_move(In(ev): In<SessionEvent>, mut sc: Scene) {
             }
             facing => facing,
         };
-        let smooth = sc.index.0.get(&guid).is_some_and(|&e| {
-            let flags = sc.stores.get(e).map_or(0, |s| s.0.unit_flags());
-            smoothed(
-                sc.nets.get(e).ok().map(|n| n.kind),
-                flags,
-                sc.movers.contains(e),
-            )
-        });
+        let smooth =
+            sc.index.0.get(&guid).is_some_and(|&e| {
+                smoothed(sc.nets.get(e).ok().map(|n| n.kind), sc.movers.contains(e))
+            });
         monster_move(
             guid,
             transport,
@@ -1299,10 +1295,13 @@ fn object_create(
 /// this client moves, our player or a possessed unit ([`ActiveMover`]), drops it: the reference
 /// compares the block's guid with the active mover before it looks the object up (`0x4670a5`,
 /// `0x4670ae`, `0x4670b5`), and returns on a match (`0x4670bb`).
+#[allow(clippy::too_many_arguments)] // the block, and what it writes to
 pub(super) fn object_move(
     guid: u64,
     position: [f32; 3],
     orientation: f32,
+    // The display smoother turns this unit (`facing::smoothed`).
+    smooth: bool,
     commands: &mut Commands,
     index: &GuidIndex,
     transforms: &mut Query<&mut Transform>,
@@ -1319,8 +1318,13 @@ pub(super) fn object_move(
             .entity(e)
             .remove::<Spline>()
             .insert(super::motion::spline::FromBlock);
-        // A yaw only: the GameObjects that get one are transports, which their tick then owns.
-        write_pose(commands, transforms, e, position, wire_yaw(orientation));
+        // A unit's display turns to the new facing, never reset by a move. A yaw only for the
+        // rest: the GameObjects that get one are transports, which their tick then owns.
+        if smooth {
+            place_unit(commands, transforms, e, position, orientation);
+        } else {
+            write_pose(commands, transforms, e, position, wire_yaw(orientation));
+        }
         // A unit's mover stands there too, its dead-reckoning going on from the block's pose.
         if let Ok(mut rm) = remote.get_mut(e) {
             rm.wow_pos = position;
@@ -1408,7 +1412,6 @@ fn seat_arrival(
         return;
     };
     if let Some((world, yaw)) = seat {
-        t.rotation = Quat::from_rotation_y(yaw);
         rm.wow_pos = bevy_to_wow(world);
         rm.orientation = yaw;
     }
@@ -1628,13 +1631,7 @@ fn unit_move(
             if forced || arrival_snap() || rm.fires_at_arrival(fire_ms, tick) {
                 trace_relay(guid, &mv, &rm.relay, now_ms, 0, RelayOutcome::Seed);
                 apply_move(e, &mv, &mut rm, speed_of(e), now_ms, commands, landings);
-                write_pose(
-                    commands,
-                    transforms,
-                    e,
-                    mv.position,
-                    wire_yaw(mv.orientation),
-                );
+                place_unit(commands, transforms, e, mv.position, mv.orientation);
                 seat_arrival(
                     e,
                     &mv,
@@ -1803,10 +1800,12 @@ fn monster_move(
             if let Some(orientation) =
                 world_pos.and_then(|p| resolve_facing(face_now, p, target_pos))
             {
-                if smooth {
-                    set_raw_facing(commands, e, orientation);
-                } else if let Ok(mut t) = transforms.get_mut(e) {
-                    t.rotation = Quat::from_rotation_y(orientation);
+                if let Ok(mut t) = transforms.get_mut(e) {
+                    if smooth {
+                        set_raw_facing(commands, e, &t, orientation);
+                    } else {
+                        t.rotation = Quat::from_rotation_y(orientation);
+                    }
                 }
                 // The mover's own facing, which its dead-reckoning shows.
                 if let Ok(mut rm) = remote.get_mut(e) {
@@ -4141,6 +4140,40 @@ mod tests {
                     .unwrap();
             }
             assert!((yaw(&w, e) - 1.0).abs() < 1e-5, "settled: {}", yaw(&w, e));
+        }
+
+        /// A movement block turns a unit as a path's end does: its raw facing is the block's, and
+        /// the display goes on from where it is drawn (`0x601020` runs at no move).
+        #[test]
+        fn a_movement_block_turns_the_unit_through_the_smoother() {
+            let mut w = World::new();
+            let e = standing_unit(&mut w);
+            w.run_system_once(crate::net::motion::drive_display_facing)
+                .unwrap();
+            w.run_system_once(
+                |mut commands: Commands,
+                 index: Res<GuidIndex>,
+                 mut transforms: Query<&mut Transform>,
+                 movers: Query<(), With<ActiveMover>>,
+                 mut remote: Query<&mut RemoteMotion>| {
+                    super::super::object_move(
+                        MOB,
+                        [3.0, 0.0, 0.0],
+                        1.0,
+                        true,
+                        &mut commands,
+                        &index,
+                        &mut transforms,
+                        &movers,
+                        &mut remote,
+                    );
+                },
+            )
+            .unwrap();
+            assert_eq!(yaw(&w, e), 0.0, "the display is not snapped");
+            w.run_system_once(crate::net::motion::drive_display_facing)
+                .unwrap();
+            assert!((yaw(&w, e) - 0.5).abs() < 1e-5, "half way: {}", yaw(&w, e));
         }
 
         /// A body the smoother does not govern shows the facing at once; a `Spot` heads from the

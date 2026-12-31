@@ -13,7 +13,7 @@ use crate::player::{GRAVITY, TERMINAL_VELOCITY};
 
 use super::facing::resolve_facing;
 use super::relay::RelayChain;
-use super::remote::{facing_lerp, fall_arc_step, jump_seed, reconcile_lerp, FallHeight};
+use super::remote::{facing_rate, fall_arc_step, jump_seed, reconcile_lerp, FallHeight};
 use super::spline::monster_move_spline;
 use super::{RemoteMotion, Spline};
 
@@ -221,7 +221,7 @@ fn swim_dead_reckon_folds_the_pitch_into_the_travel() {
     let pitch = 0.5_f32;
     let mut rm = motion(move_flags::SWIMMING | move_flags::FORWARD, 0.0);
     rm.pitch = pitch;
-    let (pos, _, vertical, speed) = rm.advance(speeds(), 1.0);
+    let (pos, _, vertical, speed) = rm.advance(speeds(), None, 1.0);
     // Facing +X, swim speed 4.0 for 1 s.
     assert!(
         (pos[0] - 4.0 * pitch.cos()).abs() < 1e-4,
@@ -240,11 +240,11 @@ fn swim_dead_reckon_folds_the_pitch_into_the_travel() {
     assert!((speed - 4.0).abs() < 1e-5, "anim rate reads the 3D speed");
 
     let level = motion(move_flags::SWIMMING | move_flags::FORWARD, 0.0);
-    let (pos, ..) = level.advance(speeds(), 1.0);
+    let (pos, ..) = level.advance(speeds(), None, 1.0);
     assert_eq!(pos[2], 0.0);
     let mut idle = motion(move_flags::SWIMMING, 0.0);
     idle.pitch = -1.0;
-    let (pos, _, _, speed) = idle.advance(speeds(), 1.0);
+    let (pos, _, _, speed) = idle.advance(speeds(), None, 1.0);
     assert_eq!((pos[0], pos[2], speed), (0.0, 0.0, 0.0));
 }
 
@@ -292,7 +292,7 @@ fn resolve_facing_angle_spot_and_target() {
 
 #[test]
 fn remote_motion_runs_forward_along_facing() {
-    let (pos, o, _vz, speed) = motion(move_flags::FORWARD, 0.0).advance(speeds(), 1.0);
+    let (pos, o, _vz, speed) = motion(move_flags::FORWARD, 0.0).advance(speeds(), None, 1.0);
     assert!((pos[0] - 7.0).abs() < 1e-3, "forward advances +X: {pos:?}");
     assert!(pos[1].abs() < 1e-3, "no lateral drift: {pos:?}");
     assert_eq!(o, 0.0, "forward doesn't turn");
@@ -301,7 +301,7 @@ fn remote_motion_runs_forward_along_facing() {
 
 #[test]
 fn remote_motion_backpedal_uses_run_back_speed() {
-    let (pos, _o, _vz, speed) = motion(move_flags::BACKWARD, 0.0).advance(speeds(), 1.0);
+    let (pos, _o, _vz, speed) = motion(move_flags::BACKWARD, 0.0).advance(speeds(), None, 1.0);
     assert!(
         (pos[0] + 4.5).abs() < 1e-3,
         "backpedal advances −X by run_back: {pos:?}"
@@ -315,7 +315,7 @@ fn remote_motion_backpedal_uses_run_back_speed() {
 fn a_walking_remote_backpedals_at_walk_speed_not_run_back() {
     let s = speeds();
     let (pos, _o, _vz, speed) =
-        motion(move_flags::FORWARD | move_flags::WALK_MODE, 0.0).advance(s, 1.0);
+        motion(move_flags::FORWARD | move_flags::WALK_MODE, 0.0).advance(s, None, 1.0);
     assert!(
         (pos[0] - 2.5).abs() < 1e-3,
         "a walk advances +X by 2.5: {pos:?}"
@@ -323,21 +323,21 @@ fn a_walking_remote_backpedals_at_walk_speed_not_run_back() {
     assert_eq!(speed, 2.5);
 
     let (pos, _o, _vz, speed) =
-        motion(move_flags::BACKWARD | move_flags::WALK_MODE, 0.0).advance(s, 1.0);
+        motion(move_flags::BACKWARD | move_flags::WALK_MODE, 0.0).advance(s, None, 1.0);
     assert!(
         (pos[0] + 2.5).abs() < 1e-3,
         "…and a WALKING backpedal is still 2.5, not run_back's 4.5: {pos:?}"
     );
     assert_eq!(speed, 2.5);
     // Without the walk bit, the run-back min.
-    let (_pos, _o, _vz, speed) = motion(move_flags::BACKWARD, 0.0).advance(s, 1.0);
+    let (_pos, _o, _vz, speed) = motion(move_flags::BACKWARD, 0.0).advance(s, None, 1.0);
     assert_eq!(speed, 4.5);
     // Swimming pre-empts the walk bit.
     let (_pos, _o, _vz, speed) = motion(
         move_flags::FORWARD | move_flags::SWIMMING | move_flags::WALK_MODE,
         0.0,
     )
-    .advance(s, 1.0);
+    .advance(s, None, 1.0);
     assert_eq!(speed, 4.0, "a walker who wades strokes at full swim speed");
 }
 
@@ -347,7 +347,7 @@ fn remote_motion_swim_backpedal_takes_min_of_the_swim_pair() {
     let mut s = speeds();
     s.swim_back = 2.5;
     let (pos, _o, _vz, speed) =
-        motion(move_flags::SWIMMING | move_flags::BACKWARD, 0.0).advance(s, 1.0);
+        motion(move_flags::SWIMMING | move_flags::BACKWARD, 0.0).advance(s, None, 1.0);
     assert!(
         (pos[0] + 2.5).abs() < 1e-3,
         "swim backpedal advances −X by swim_back: {pos:?}"
@@ -355,7 +355,7 @@ fn remote_motion_swim_backpedal_takes_min_of_the_swim_pair() {
     assert_eq!(speed, 2.5);
     s.swim_back = 9.0; // above forward swim (4.0)
     let (_pos, _o, _vz, speed) =
-        motion(move_flags::SWIMMING | move_flags::BACKWARD, 0.0).advance(s, 1.0);
+        motion(move_flags::SWIMMING | move_flags::BACKWARD, 0.0).advance(s, None, 1.0);
     assert_eq!(
         speed, 4.0,
         "swimBack above swim clamps to swim (the min law)"
@@ -365,7 +365,7 @@ fn remote_motion_swim_backpedal_takes_min_of_the_swim_pair() {
 #[test]
 fn remote_motion_strafe_left_moves_90deg_left() {
     // Facing +X (north), strafe-left is +Y (west), at run speed.
-    let (pos, o, _vz, _s) = motion(move_flags::STRAFE_LEFT, 0.0).advance(speeds(), 1.0);
+    let (pos, o, _vz, _s) = motion(move_flags::STRAFE_LEFT, 0.0).advance(speeds(), None, 1.0);
     assert!(
         (pos[1] - 7.0).abs() < 1e-3,
         "strafe-left advances +Y: {pos:?}"
@@ -376,7 +376,7 @@ fn remote_motion_strafe_left_moves_90deg_left() {
 
 #[test]
 fn remote_motion_turn_in_place_rotates_facing_only() {
-    let (pos, o, _vz, speed) = motion(move_flags::TURN_LEFT, 0.0).advance(speeds(), 0.5);
+    let (pos, o, _vz, speed) = motion(move_flags::TURN_LEFT, 0.0).advance(speeds(), None, 0.5);
     assert!(
         (o - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
         "turn-left raises facing by turn_rate·dt: {o}"
@@ -391,7 +391,7 @@ fn remote_motion_turn_in_place_rotates_facing_only() {
 
 #[test]
 fn remote_motion_stationary_when_no_move_flags() {
-    let (pos, o, _vz, speed) = motion(0, 1.0).advance(speeds(), 1.0);
+    let (pos, o, _vz, speed) = motion(0, 1.0).advance(speeds(), None, 1.0);
     assert_eq!(pos, [0.0, 0.0, 0.0]);
     assert_eq!(o, 1.0);
     assert_eq!(speed, 0.0);
@@ -435,7 +435,7 @@ fn remote_motion_jump_is_a_parabola_not_flag_walking() {
     let mut rm = motion(move_flags::FALLING | move_flags::FORWARD, 0.0);
     rm.vertical_velocity = 7.955_547;
     rm.jump_xy_vel = [7.0, 0.0];
-    let (pos, o, vz, speed) = rm.advance(speeds(), 0.5);
+    let (pos, o, vz, speed) = rm.advance(speeds(), None, 0.5);
     assert!(
         (pos[0] - 3.5).abs() < 1e-3,
         "horizontal coasts at the frozen 7 yd/s: {pos:?}"
@@ -857,23 +857,65 @@ fn reconcile_lerp_lands_on_the_event_at_its_fire_time() {
 
 /// The pre-fire facing interp (`0x618f80`, `0x7c4f30`) takes the short way round.
 #[test]
-fn facing_lerp_turns_the_short_way_and_lands_at_fire_time() {
-    use std::f32::consts::TAU;
+fn the_facing_interp_turns_the_short_way_and_lands_at_fire_time() {
     // Five 100 ms frames toward a fire 500 ms out.
-    let mut o = 0.0f32;
-    for i in 1..=5 {
-        let remaining_after = 0.5 - 0.1 * i as f32;
-        o = facing_lerp(o, 1.5, 0.1, remaining_after);
+    let mut rm = motion(move_flags::FORWARD, 0.0);
+    for i in 0..5 {
+        let left = 0.5 - 0.1 * i as f32;
+        let rate = facing_rate(rm.orientation, 1.5, left);
+        rm.orientation = rm.advance(speeds(), rate, 0.1).1;
     }
+    let o = rm.orientation;
     assert!((o - 1.5).abs() < 1e-4, "landed on the event facing: {o}");
-    // From 0.1 toward 6.2, about -0.083 the short way, through 0.
-    let stepped = facing_lerp(0.1, 6.2, 0.1, 0.4);
-    assert!(
-        stepped < 0.1 && stepped > 6.2 - TAU,
-        "short way around: {stepped}"
+    // From 0.1 toward 6.2, about -0.183 the short way, through 0.
+    let short = facing_rate(0.1, 6.2, 0.5).unwrap();
+    assert!((short + 0.366_37).abs() < 1e-3, "the short way: {short}");
+    assert_eq!(
+        facing_rate(1.0, 1.0 + 1.0e-8, 0.5),
+        None,
+        "under the guard the turn bits keep the turn"
     );
-    let held = facing_lerp(1.0, 1.0 + 1.0e-8, 0.1, 0.4);
-    assert_eq!(held, 1.0, "dead-zone: negligible turn skipped");
+}
+
+/// A mover turns at three quarters of its rate while any direction bit or FALLING is set
+/// (`0x7c5c73`), and at all of it standing.
+#[test]
+fn a_moving_mover_turns_at_three_quarters_of_its_rate() {
+    let full = speeds().turn_rate * 0.5;
+    for (flags, want) in [
+        (move_flags::TURN_LEFT, full),
+        (move_flags::TURN_RIGHT, -full),
+        (move_flags::TURN_LEFT | move_flags::FORWARD, 0.75 * full),
+        (
+            move_flags::TURN_RIGHT | move_flags::STRAFE_LEFT,
+            -0.75 * full,
+        ),
+        // In the air it turns too (`0x7c5385`), its travel still the launch's.
+        (move_flags::TURN_LEFT | move_flags::FALLING, 0.75 * full),
+    ] {
+        let (_, o, ..) = motion(flags, 0.0).advance(speeds(), None, 0.5);
+        assert!((o - want).abs() < 1e-5, "{flags:#x}: {o}, not {want}");
+    }
+}
+
+/// A turning runner goes round a circle of radius speed over turn rate (`0x7c52c0`), whatever the
+/// frame's length.
+#[test]
+fn a_turning_runner_follows_its_circle_at_any_frame_rate() {
+    let s = speeds();
+    let (rate, secs) = (0.75 * s.turn_rate, 1.0f32);
+    let (radius, angle) = (s.run / rate, rate * secs);
+    let want = [radius * angle.sin(), radius * (1.0 - angle.cos())];
+    for frames in [1, 7, 60, 240] {
+        let mut rm = motion(move_flags::FORWARD | move_flags::TURN_LEFT, 0.0);
+        rm.wow_pos = [0.0; 3];
+        for _ in 0..frames {
+            let (pos, o, ..) = rm.advance(s, None, secs / frames as f32);
+            (rm.wow_pos, rm.orientation) = (pos, o);
+        }
+        let off = (rm.wow_pos[0] - want[0]).hypot(rm.wow_pos[1] - want[1]);
+        assert!(off < 1e-3, "{frames} frames: {off} yd off the circle");
+    }
 }
 
 /// The frame loop as [`crate::net`] chains it: each arrival due by the clock the last frame's
