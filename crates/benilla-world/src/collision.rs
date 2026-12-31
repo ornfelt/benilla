@@ -122,10 +122,9 @@ pub struct GroundDecalSurface;
 #[derive(Component)]
 pub struct PickOccluder;
 
-/// Colliders the local mover's trace skips this frame (the game's half of the reference's
-/// per-trace mask), applied, under a class word with [`WorldCollision::GHOST_CLASS`], by
-/// [`WorldCollision::query_facets_gated`]; empty on an ordinary
-/// frame.
+/// Colliders a ghost's query skips, whichever mover the ghost is (the game's half of the
+/// reference's per-trace mask): [`WorldCollision::query_facets_gated`] applies them under a class
+/// word with [`WorldCollision::GHOST_CLASS`] and under no other.
 #[derive(Resource, Default)]
 pub struct MoverTraceExclusions(pub bevy::ecs::entity::EntityHashSet);
 
