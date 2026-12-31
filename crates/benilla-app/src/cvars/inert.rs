@@ -25,68 +25,19 @@ pub(super) const INERT: &[Registered] = &[
     same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay), // 0x50b8e8
     same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bf18
     same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bef5
-    same("cameraSmoothAlwaysFearDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothAlwaysFearFactor", "1.0"),                                         // 0x50bb5e
-    same("cameraSmoothAlwaysIdleDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothAlwaysIdleFactor", "1.0"),                                         // 0x50bb5e
-    same("cameraSmoothAlwaysMoveDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothAlwaysMoveFactor", "1.0"),                                         // 0x50bb5e
-    same("cameraSmoothAlwaysStopDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothAlwaysStopFactor", "1.0"),                                         // 0x50bb5e
-    same("cameraSmoothAlwaysStrafeDelay", "0.0"),                                        // 0x50bb5e
-    same("cameraSmoothAlwaysStrafeFactor", "1.0"),                                       // 0x50bb5e
-    same("cameraSmoothAlwaysTrackDelay", "0.0"),                                         // 0x50bb5e
-    same("cameraSmoothAlwaysTrackFactor", "1.0"),                                        // 0x50bb5e
-    same("cameraSmoothAlwaysTurnDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothAlwaysTurnFactor", "1.0"),                                         // 0x50bb5e
-    same("cameraSmoothNeverFearDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothNeverFearFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothNeverIdleDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothNeverIdleFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothNeverMoveDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothNeverMoveFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothNeverStopDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothNeverStopFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothNeverStrafeDelay", "0.0"),                                         // 0x50bb5e
-    same("cameraSmoothNeverStrafeFactor", "0.0"),                                        // 0x50bb5e
-    same("cameraSmoothNeverTrackDelay", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothNeverTrackFactor", "0.0"),                                         // 0x50bb5e
-    same("cameraSmoothNeverTurnDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothNeverTurnFactor", "0.0"),                                          // 0x50bb5e
     same("cameraSmoothPitch", "0"),                                                      // 0x50ba55
-    same("cameraSmoothSmartFearDelay", "0.4"),                                           // 0x50bb5e
-    same("cameraSmoothSmartFearFactor", "10.0"),                                         // 0x50bb5e
-    same("cameraSmoothSmartIdleDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothSmartIdleFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothSmartMoveDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothSmartMoveFactor", "1.0"),                                          // 0x50bb5e
-    same("cameraSmoothSmartStopDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothSmartStopFactor", "0.0"),                                          // 0x50bb5e
-    same("cameraSmoothSmartStrafeDelay", "0.0"),                                         // 0x50bb5e
-    same("cameraSmoothSmartStrafeFactor", "1.0"),                                        // 0x50bb5e
-    same("cameraSmoothSmartTrackDelay", "0.4"),                                          // 0x50bb5e
-    same("cameraSmoothSmartTrackFactor", "10.0"),                                        // 0x50bb5e
-    same("cameraSmoothSmartTurnDelay", "0.0"),                                           // 0x50bb5e
-    same("cameraSmoothSmartTurnFactor", "1.0"),                                          // 0x50bb5e
     same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                              // 0x50bbfe
     same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                             // 0x50bbfe
     same("cameraSmoothViewDataAlwaysPitchDelay", "0.0"),                                 // 0x50bbfe
     same("cameraSmoothViewDataAlwaysPitchFactor", "0.0"),                                // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysYawDelay", "0.0"),                                   // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysYawFactor", "1.0"),                                  // 0x50bbfe
     same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                               // 0x50bbfe
     same("cameraSmoothViewDataNeverDistanceFactor", "0.0"),                              // 0x50bbfe
     same("cameraSmoothViewDataNeverPitchDelay", "0.0"),                                  // 0x50bbfe
     same("cameraSmoothViewDataNeverPitchFactor", "0.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataNeverYawDelay", "0.0"),                                    // 0x50bbfe
-    same("cameraSmoothViewDataNeverYawFactor", "0.0"),                                   // 0x50bbfe
     same("cameraSmoothViewDataSmartDistanceDelay", "0.0"),                               // 0x50bbfe
     same("cameraSmoothViewDataSmartDistanceFactor", "0.0"),                              // 0x50bbfe
     same("cameraSmoothViewDataSmartPitchDelay", "0.0"),                                  // 0x50bbfe
     same("cameraSmoothViewDataSmartPitchFactor", "1.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataSmartYawDelay", "0.0"),                                    // 0x50bbfe
-    same("cameraSmoothViewDataSmartYawFactor", "1.0"),                                   // 0x50bbfe
-    same("cameraSmoothYaw", "1"),                                                        // 0x50ba71
     same("cameraSubmergeFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be8f
     same("cameraSurfaceFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be6c
     same("cameraTerrainTiltAlwaysFallAbsorb", "1.0"), // 0x50bc9e

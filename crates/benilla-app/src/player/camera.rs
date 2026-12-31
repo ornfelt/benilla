@@ -9,6 +9,7 @@ use bevy::window::{CursorGrabMode, CursorOptions};
 
 use super::camera_channel::{Arm, SmoothChannel};
 use super::camera_dynamics::{DynamicsInput, HeadBob, SmartPivot, TerrainTilt};
+use super::camera_return::ReturnRows;
 use super::camera_zoom::{ZoomLimit, CAM_DISTANCE_MAX_RANGE};
 use crate::creature_anim::wrap_pi;
 use crate::net::Embodied;
@@ -110,6 +111,7 @@ pub(crate) fn on_cvar(
         // The registry has refused a rate outside the validator's [0.1, 360] (`0x50c000`); the
         // follow reader takes the stored value as is (`0x512d75`).
         "camerayawsmoothspeed" => follow.yaw_speed = v,
+        "camerasmoothyaw" => follow.smooth_yaw = ev.flag(),
         "cameracustomviewsmoothing" => follow.custom_view_smoothing = ev.flag(),
         // A timed view's rates, past their validators (`0x50c000`, `0x50c040`), read at `0x512935`
         // and `0x5121be`.
@@ -122,7 +124,9 @@ pub(crate) fn on_cvar(
         "cameraviewblendstyle" => {
             follow.view_blend_style = benilla_ui::script::s_str_to_int(&ev.new);
         }
-        _ => {}
+        key => {
+            follow.rows.set(key, v);
+        }
     }
 }
 
@@ -245,41 +249,24 @@ impl FollowStyle {
             Self::Always => "2",
         }
     }
-
-    /// The `cameraSmooth<Style><State>{Delay,Factor}` row (family A, `[0xbe0e70]`) at its
-    /// defaults; factor 0 cancels. Family B, `cameraSmoothViewData<Style>Yaw{Delay,Factor}`, is
-    /// delay 0 and factor 1 (0 under Never), the identity on yaw.
-    fn row(self, state: FollowState) -> (f32, f32) {
-        match self {
-            // Every row is 0/0, and family B's Never factor is 0 as well.
-            Self::Never => (0.0, 0.0),
-            Self::Smart => match state {
-                // Nothing returns while standing or stopping.
-                FollowState::Idle | FollowState::Stop => (0.0, 0.0),
-                // Driven from outside (a taxi, a spline, a fear): 18°/s on average, 2 s at most.
-                FollowState::Track | FollowState::Fear => (0.4, 10.0),
-                FollowState::Move | FollowState::Strafe | FollowState::Turn => (0.0, 1.0),
-            },
-            Self::Always => (0.0, 1.0),
-        }
-    }
 }
 
 /// The seven arming states of 1.12's auto-return classifier (`0x510960`), highest priority first,
-/// read off the camera's input command word, not the character's velocity.
+/// read off the camera's input command word, not the character's velocity. Each value is its state's
+/// bit, which indexes the rows ([`ReturnRows`], `0x510a90`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum FollowState {
     /// External control that is not a spline: the reference's `[cam+0x90] & 0x1000`.
-    Fear,
-    Turn,
-    Strafe,
-    Move,
+    Fear = 6,
+    Turn = 5,
+    Strafe = 4,
+    Move = 3,
     /// Externally driven movement (a taxi, a server spline): `[cam+0x90] & 0x100`.
-    Track,
-    /// This edge released a movement input (the reference's `stopping` argument). Its rows equal
+    Track = 2,
+    /// This edge released a movement input (the reference's `stopping` argument). Its rows default to
     /// `Idle`'s at every style; the reference's matrix keeps the two apart.
-    Stop,
-    Idle,
+    Stop = 1,
+    Idle = 0,
 }
 
 /// The camera's input command word, 1.12's `[InputControl+0x4]` bit for bit.
@@ -323,6 +310,11 @@ pub(crate) struct FollowConfig {
     /// `cameraSmoothTrackingStyle`: the style the reference uses whenever the mask contains `Track`
     /// or `Fear`, even when another state wins (`0x510a51 test bl,0x44`); default Smart.
     pub(crate) tracking_style: FollowStyle,
+    /// The rows a return takes its delay and factor from.
+    pub(crate) rows: ReturnRows,
+    /// `cameraSmoothYaw` (`[0xbe104c]`): off, an edge neither arms nor cancels a yaw return
+    /// (`0x510891`).
+    pub(crate) smooth_yaw: bool,
     /// `cameraYawSmoothSpeed`, °/s.
     pub(crate) yaw_speed: f32,
     /// `cameraCustomViewSmoothing` (`[0xbe0f1c]`, default "0"): a customised view still returns.
@@ -347,6 +339,8 @@ impl Default for FollowConfig {
         Self {
             style: FollowStyle::default(),
             tracking_style: FollowStyle::default(),
+            rows: ReturnRows::default(),
+            smooth_yaw: true,
             yaw_speed: FOLLOW_SPEED_DEFAULT,
             custom_view_smoothing: false,
             view_customised: false,
@@ -495,14 +489,16 @@ impl FollowRig {
 
     /// The arming half (`0x510960` → `0x512c70`): pick the row, then cancel or snapshot a return.
     /// A sticky camera, or a customised view without `cameraCustomViewSmoothing`, returns before
-    /// either, leaving any transition as it is: `0x510940` answers 0 (`0x510a46`).
+    /// either, leaving any transition as it is: `0x510940` answers 0 (`0x510a46`). So does
+    /// `cameraSmoothYaw` at 0 (`0x510e14`).
     fn arm(&mut self, input: &FollowInput, cam_yaw: f32, stopping: bool) {
-        if self.sticky || !input.cfg.view_allows_return() {
+        if self.sticky || !input.cfg.view_allows_return() || !input.cfg.smooth_yaw {
             return;
         }
-        let (delay, factor) = input.style().row(input.state(stopping));
+        let (delay, factor) = input.cfg.rows.yaw(input.style(), input.state(stopping));
         if factor == 0.0 {
-            // Factor 0 cancels, keeping the offset (Smart standing still, and all of Never).
+            // Factor 0 cancels, keeping the offset: by default Smart standing still, and all of
+            // Never.
             self.arm = None;
             return;
         }
@@ -2421,6 +2417,52 @@ mod tests {
         assert!(run(cfg), "the default view returns");
     }
 
+    /// An addon's row decides the next edge (`0x510a95`): `cameraSmoothSmartMoveFactor` 0 stops the
+    /// swing behind a runner, a larger one slows it, and `cameraSmoothYaw` 0 leaves the return in
+    /// flight running where a factor of 0 cancels it (`0x510e2a`).
+    #[test]
+    fn a_return_reads_its_cvar_rows_at_each_edge() {
+        let mut cfg = FollowConfig::default();
+        let offset = std::f32::consts::FRAC_PI_2;
+        let step = |rig: &mut FollowRig, cfg, command| {
+            let input = FollowInput {
+                cfg,
+                face_yaw: 0.0,
+                command,
+            };
+            rig.advance(&input, offset, 0.0, false);
+            rig.probe()
+        };
+        let run = |cfg| {
+            let mut rig = FollowRig::default();
+            step(&mut rig, cfg, 0);
+            let armed = step(&mut rig, cfg, follow_cmd::FORWARD);
+            (rig, armed)
+        };
+        let near = |armed: Option<(f32, f32, f32)>, delay: f32, dur: f32| {
+            armed.is_some_and(|(_, d, t)| (d - delay).abs() < 1.0e-5 && (t - dur).abs() < 1.0e-5)
+        };
+        let (mut rig, armed) = run(cfg);
+        assert!(near(armed, 0.0, 0.5), "by default: {armed:?}");
+
+        // Turning too is a new edge under a new row.
+        cfg.smooth_yaw = false;
+        cfg.rows.set("cameraSmoothSmartTurnFactor", 0.0);
+        let turning = follow_cmd::FORWARD | follow_cmd::TURN_LEFT;
+        assert!(near(step(&mut rig, cfg, turning), 0.0, 0.5), "left running");
+        assert_eq!(run(cfg).1, None, "and none starts");
+        cfg.smooth_yaw = true;
+        step(&mut rig, cfg, follow_cmd::FORWARD);
+        assert_eq!(step(&mut rig, cfg, turning), None, "cancelled");
+
+        cfg.rows.set("cameraSmoothSmartMoveFactor", 3.0);
+        cfg.rows.set("cameraSmoothSmartMoveDelay", 0.2);
+        let (_, armed) = run(cfg);
+        assert!(near(armed, 0.2, 1.5), "slower, and later: {armed:?}");
+        cfg.rows.set("cameraSmoothSmartMoveFactor", 0.0);
+        assert_eq!(run(cfg).1, None, "the camera stays where it is");
+    }
+
     /// The auto-follow (`0x510960`, `0x50f160`): edge-armed, then unattended, a cosine over
     /// `|Δ| / rate × factor` clamped to [0.1 s, 2.0 s]; Smart's `Idle` and `Stop` rows cancel.
     #[test]
@@ -2670,7 +2712,7 @@ mod tests {
         assert_eq!(word(false), 0, "a captured press sets no mouse bit");
         assert_eq!(classify(word(false)), FollowState::Idle);
         assert_eq!(
-            FollowStyle::Smart.row(FollowState::Idle),
+            ReturnRows::default().yaw(FollowStyle::Smart, FollowState::Idle),
             (0.0, 0.0),
             "and Idle is the row that arms nothing — the swing has no source"
         );
@@ -2678,7 +2720,10 @@ mod tests {
         // The control that must not change: the same press in the world still turns.
         assert_eq!(word(true), follow_cmd::RIGHT_MOUSE);
         assert_eq!(classify(word(true)), FollowState::Turn);
-        assert_eq!(FollowStyle::Smart.row(FollowState::Turn), (0.0, 1.0));
+        assert_eq!(
+            ReturnRows::default().yaw(FollowStyle::Smart, FollowState::Turn),
+            (0.0, 1.0)
+        );
     }
 
     /// The classifier (`0x510960`) reads the camera's command word, not the character's velocity,
