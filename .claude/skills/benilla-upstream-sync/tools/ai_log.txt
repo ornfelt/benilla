@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
@@ -123,3 +123,21 @@ python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>
 python scripts/sync-reference.py <scratch>/benilla-re --check    # in both checkouts, after git clone --filter=blob:none --no-checkout https://github.com/samwhosung/benilla-re
 # 11 tables match benilla-re at c854c4e9f3db on both
 # => never edit sync_gates.sh while a run of it is in progress; a blob-less benilla-re clone (under 1 MB, seconds) is enough for the reference gate on a PC without a checkout
+
+------------------------------------------------------------------
+2026-12-31 21:48 | lenovo2, Windows | the sync's gates after merging main through 2f432d867 (upstream ea534e872: water is read from the room a subject is in)
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-trimmed> --gates world --floor-gb 5 --log-dir <scratch>/gates-tb
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check-gfx,formats,assets --floor-gb 5 --log-dir <scratch>/gates-gfx    # side by side
+# world ok, 740 passed, 6 ignored (566 s); check-gfx ok (566 s), the wgpu-hal bind_cbv warning alone; formats ok, 712 passed, 1 ignored (121 s)
+cargo test --locked --profile dev-fast -p benilla-world --lib liquid::real_data -- --test-threads=4    # in benilla-trimmed, CARGO_TARGET_DIR=target/upstream-sync CARGO_INCREMENTAL=0, WOW_DATA=<1.12.1 Data>, BENILLA_REQUIRE_DATA=1
+# 8 passed (5.4 s), the shipped maps' water rules
+target/upstream-sync/dev-fast/deps/benilla_world-<hash>.exe wmo_portal::audit::the_entity_rays_group_holds_the_water_over_it --nocapture    # the same env, the built test binary run directly, so no wait on the cargo lock the next gate holds
+# 1 passed (21.6 s)
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-trimmed> --gates app-lib --floor-gb 5 --log-dir <scratch>/gates-tb2    # beside the gfx lane's assets
+# app-lib owed after 466 s and assets owed after 384 s: C: fell from 23.3 to 5.0 GB while the two sync targets held only 2.6 + 2.4 GB (pagefile 45 GB, %TEMP% 22 GB); 5.0 GB still free with no build running
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates assets --floor-gb 3 --log-dir <scratch>/gates-gfx2 --clean    # after deleting trimmed's sync target
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --floor-gb 3 --log-dir <scratch>/gates-tb3 --clean
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check --floor-gb 3 --log-dir <scratch>/gates-gfx3 --clean
+# assets ok, 149 passed (383 s); trimmed check ok, no warning (303 s); gfx check ok (384 s), the bind_cbv warning alone; lowest 6.8 GB, one gate at a time
+# => with C: under ~25 GB at the start, lenovo2 fits the check gates, the touched small crates and benilla-world's lib, one lane at a time; benilla-app's lib suite (~15 GB more) does not, so it is owed; a data-gated test can run from the built test binary while another gate holds the cargo lock
