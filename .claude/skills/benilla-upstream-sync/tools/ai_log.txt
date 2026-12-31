@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --filter runs only the tests libtest name filters match, --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
@@ -141,3 +141,24 @@ CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --floor-gb
 CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check --floor-gb 3 --log-dir <scratch>/gates-gfx3 --clean
 # assets ok, 149 passed (383 s); trimmed check ok, no warning (303 s); gfx check ok (384 s), the bind_cbv warning alone; lowest 6.8 GB, one gate at a time
 # => with C: under ~25 GB at the start, lenovo2 fits the check gates, the touched small crates and benilla-world's lib, one lane at a time; benilla-app's lib suite (~15 GB more) does not, so it is owed; a data-gated test can run from the built test binary while another gate holds the cargo lock
+
+------------------------------------------------------------------
+2026-12-31 23:56 | lenovo2, Windows | the sync's gates after merging main through 139aa96d0 (upstream c3f38dcf3: every unit turns smoothly, drive_display_facing moved out of the Net chain)
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates app-lib --filter 'game_plugins net:: transport:: lanes:: player::server_ride creature_anim' --floor-gb 5 --log-dir <scratch>/gates-tb    # from a copy of the script
+# 1581 passed, 1 failed (the frame test), 10 ignored, 6341 filtered out (1010 s, the build ~600 s of it); lowest 8.5 GB from 23.4
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --show Update
+# Last +1 -0 (the known staleness); Update +4 -4 with the numbers stripped, 462 numbered lines moved
+# gained: Net -> drive_display_facing, drive_display_facing -> Input / -> Resume, type(extrapolate_riders) -> drive_display_facing; lost: its `in Net`, the chain edge from extrapolate_remote_units, two apply_deferred
+python frame_sections.py --recorded crates/benilla-app/src/game_plugins/frame.txt --actual <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --take Update
+# frame.txt +510 -510; the frame then differs in Last alone
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --floor-gb 5 --log-dir <scratch>/gates-gfx    # beside the trimmed lane's test run
+# check-gfx ok (505 s), check ok (242 s), the wgpu-hal bind_cbv warning alone; lowest 19.0 GB
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates app-lib --filter '<the same filter>' --floor-gb 5 --log-dir <scratch>/gates-gfx2    # with a temporary copy of trimmed-bevy's frame.rs + frame.txt and `mod frame;`, reverted after
+# 1581 passed, 1 failed (the temporary frame test, its recording trimmed-bevy's), 10 ignored, 6357 filtered out (407 s run)
+python frame_sections.py <scratch>/gates-gfx2/app-lib.tmp/frame.actual.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --same Update --same PostUpdate
+# both the same text (exit 0), and the stock Update the same as the taken frame.txt section; the other sections differ by the branches' own plugins
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --floor-gb 5 --log-dir <scratch>/gates-tb2 --clean    # beside the gfx lane's test run
+# check ok, no warning (384 s); lowest 16.2 GB
+# => --filter keeps the disk guard while only the touched and scheduling tests run: one filtered app-lib build per branch (~600 s on trimmed, ~990 s on stock Bevy) fits lenovo2 with ~23 GB free, where the whole suite does not
+# => a temporary frame.rs copy on gfx-dll-backend needs its game_plugins/ dir created first (the module is a single file there); a test build started without it was stopped at once
