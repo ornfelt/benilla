@@ -21,23 +21,12 @@ use super::table::{same, Registered};
 pub(super) const INERT: &[Registered] = &[
     // ── The camera block ─────────────────────────────────────────────────────────────────────
     same("cameraFoVSmoothSpeed", "0.5").checked(benilla_ui::script::check_camera_rate), // 0x50b87f
-    same("cameraHeightIgnoreStandState", "0"),                                          // 0x50bd83
-    same("cameraHeightSmoothSpeed", "1.2").checked(benilla_ui::script::check_camera_decay), // 0x50b8e8
-    same("cameraPitchSmoothMax", "30.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bf18
-    same("cameraPitchSmoothMin", "0.0").checked(benilla_ui::script::check_camera_pitch), // 0x50bef5
-    same("cameraSmoothPitch", "0"),                                                      // 0x50ba55
-    same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                             // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysPitchDelay", "0.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataAlwaysPitchFactor", "0.0"),                                // 0x50bbfe
-    same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                               // 0x50bbfe
-    same("cameraSmoothViewDataNeverDistanceFactor", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataNeverPitchDelay", "0.0"),                                  // 0x50bbfe
-    same("cameraSmoothViewDataNeverPitchFactor", "0.0"),                                 // 0x50bbfe
-    same("cameraSmoothViewDataSmartDistanceDelay", "0.0"),                               // 0x50bbfe
-    same("cameraSmoothViewDataSmartDistanceFactor", "0.0"),                              // 0x50bbfe
-    same("cameraSmoothViewDataSmartPitchDelay", "0.0"),                                  // 0x50bbfe
-    same("cameraSmoothViewDataSmartPitchFactor", "1.0"),                                 // 0x50bbfe
+    same("cameraSmoothViewDataAlwaysDistanceDelay", "0.0"),                             // 0x50bbfe
+    same("cameraSmoothViewDataAlwaysDistanceFactor", "0.0"),                            // 0x50bbfe
+    same("cameraSmoothViewDataNeverDistanceDelay", "0.0"),                              // 0x50bbfe
+    same("cameraSmoothViewDataNeverDistanceFactor", "0.0"),                             // 0x50bbfe
+    same("cameraSmoothViewDataSmartDistanceDelay", "0.0"),                              // 0x50bbfe
+    same("cameraSmoothViewDataSmartDistanceFactor", "0.0"),                             // 0x50bbfe
     same("cameraSubmergeFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be8f
     same("cameraSurfaceFinalPitch", "5.0").checked(benilla_ui::script::check_camera_pitch), // 0x50be6c
     same("cameraTerrainTiltAlwaysFallAbsorb", "1.0"), // 0x50bc9e
@@ -130,8 +119,6 @@ pub(super) const INERT: &[Registered] = &[
     same("cameraTerrainTiltSmartTurnAbsorb", "1.0"),  // 0x50bc9e
     same("cameraTerrainTiltSmartTurnDelay", "0.0"),   // 0x50bc9e
     same("cameraTerrainTiltSmartTurnFactor", "1.0"),  // 0x50bc9e
-    same("cameraYawSmoothMax", "0.0").checked(benilla_ui::script::check_camera_yaw), // 0x50bf5e
-    same("cameraYawSmoothMin", "0.0").checked(benilla_ui::script::check_camera_yaw), // 0x50bf3b
     same("camerasmooth", "1"),                        // 0x50ba39
     // ── The sound block: flag bit1, read once at sound init ───────────────────────────────────
     same("SoundDriver", "-1").latched(),              // 0x457206
@@ -178,7 +165,6 @@ pub(super) const INERT: &[Registered] = &[
     same("mapObjOverbright", "1"),          // 0x6886c6
     same("mapShadows", "1"),                // 0x6884fe
     same("MaxLights", "4").checked(benilla_ui::script::check_max_lights), // 0x688596
-    same("mouseInvertYaw", "0"),            // 0x50b72d
     same("ObjectSelectionCircle", "1"),     // 0x6146ec
     same("occlusion", "1"),                 // 0x6888da
     same("particleDensity", "1.0").checked(benilla_ui::script::check_particle_density), // 0x688738

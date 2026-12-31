@@ -1496,6 +1496,7 @@ mod tests {
             d["mouseInvertPitch"] != 0.0,
             LookConfig::default().invert_pitch
         );
+        assert_eq!(d["mouseInvertYaw"] != 0.0, LookConfig::default().invert_yaw);
         assert_eq!(d["mousespeed"], LookConfig::default().sensitivity);
         assert_eq!(d["cameraDistanceMax"], ZoomLimit::default().distance_max());
         assert_eq!(d["cameraDistanceMaxFactor"], ZoomLimit::default().factor());
@@ -1516,6 +1517,15 @@ mod tests {
             assert_eq!(d[name], value, "{name}");
         }
         assert_eq!(d["cameraSmoothYaw"] != 0.0, follow.smooth_yaw);
+        assert_eq!(d["cameraSmoothPitch"] != 0.0, follow.smooth_pitch);
+        assert_eq!(
+            (d["cameraPitchSmoothMin"], d["cameraPitchSmoothMax"]),
+            follow.pitch_band
+        );
+        assert_eq!(
+            (d["cameraYawSmoothMin"], d["cameraYawSmoothMax"]),
+            follow.yaw_band
+        );
         assert_eq!(d["cameraYawSmoothSpeed"], follow.yaw_speed);
         assert_eq!(d["cameraPitchSmoothSpeed"], follow.pitch_speed);
         assert_eq!(d["cameraDistanceSmoothSpeed"], follow.distance_speed);
@@ -1554,6 +1564,14 @@ mod tests {
              PlayerGuild \"1\", PlayerPVPTitle \"1\""
         );
         let camera_opts = crate::player::camera_dynamics::CameraOptions::default();
+        assert_eq!(
+            d["cameraHeightSmoothSpeed"],
+            camera_opts.height_smooth_speed
+        );
+        assert_eq!(
+            d["cameraHeightIgnoreStandState"] != 0.0,
+            camera_opts.ignore_stand_state
+        );
         assert_eq!(d["cameraPivot"] != 0.0, camera_opts.pivot);
         assert!(camera_opts.pivot, "the binary registers cameraPivot \"1\"");
         assert_eq!(
@@ -1833,6 +1851,8 @@ mod tests {
         assert_eq!(res::<crate::target::TabRange>(&app).0, 20.0);
         apply(&mut app, "MouseInvertPitch", "1");
         assert!(res::<LookConfig>(&app).invert_pitch);
+        apply(&mut app, "mouseInvertYaw", "1");
+        assert!(res::<LookConfig>(&app).invert_yaw);
         apply(&mut app, "mousespeed", "1.4");
         assert_eq!(res::<LookConfig>(&app).sensitivity, 1.4);
         apply(&mut app, "mousespeed", "9");
@@ -1878,6 +1898,14 @@ mod tests {
         // The return's switch and rows, by the names an addon writes.
         apply(&mut app, "cameraSmoothYaw", "0");
         assert!(!res::<FollowConfig>(&app).smooth_yaw);
+        apply(&mut app, "cameraSmoothPitch", "1");
+        assert!(res::<FollowConfig>(&app).smooth_pitch);
+        apply(&mut app, "cameraPitchSmoothMin", "5");
+        apply(&mut app, "cameraPitchSmoothMax", "40");
+        assert_eq!(res::<FollowConfig>(&app).pitch_band, (5.0, 40.0));
+        apply(&mut app, "cameraYawSmoothMin", "15");
+        apply(&mut app, "cameraYawSmoothMax", "60");
+        assert_eq!(res::<FollowConfig>(&app).yaw_band, (15.0, 60.0));
         for (i, (name, _)) in FollowConfig::default().rows.named().iter().enumerate() {
             apply(&mut app, name, &format!("{}.5", i + 20));
             let now = res::<FollowConfig>(&app).rows.named();
@@ -1888,6 +1916,13 @@ mod tests {
         assert!(res::<FollowConfig>(&app).custom_view_smoothing);
         apply(&mut app, "cameraCustomViewSmoothing", "0");
         assert!(!res::<FollowConfig>(&app).custom_view_smoothing);
+        apply(&mut app, "cameraHeightSmoothSpeed", "3");
+        let options = res::<crate::player::camera_dynamics::CameraOptions>(&app);
+        assert_eq!(options.height_smooth_speed, 3.0);
+        assert!(!options.ignore_stand_state);
+        apply(&mut app, "cameraHeightIgnoreStandState", "1");
+        let options = res::<crate::player::camera_dynamics::CameraOptions>(&app);
+        assert!(options.ignore_stand_state);
         // The distance axis's speed reaches the zoom (`0x5113d9`).
         apply(&mut app, "cameraDistanceMoveSpeed", "20");
         assert_eq!(res::<ZoomLimit>(&app).move_speed, 20.0);
@@ -2533,7 +2568,7 @@ mod tests {
         );
     }
 
-    /// A reference CVar nothing here reads (`cameraSmoothPitch`, `0x50ba55`) is found by Lua's lookup, so `SetCVar` neither raises nor warns; it persists as
+    /// A reference CVar nothing here reads (`fullAlpha`, `0x6884b2`) is found by Lua's lookup, so `SetCVar` neither raises nor warns; it persists as
     /// a diff like any row, and its flag-bit1 neighbour stays latched.
     #[test]
     fn a_reference_cvar_nothing_reads_is_settable_and_persists_as_a_diff() {
@@ -2541,17 +2576,17 @@ mod tests {
         let mut script = UiScript::new().expect("VM");
         script.seed_cvars(cvars.vm_seed());
         script
-            .run(r#"SetCVar("cameraSmoothPitch", "1") SetCVar("SoundOutputSystem", "1")"#)
+            .run(r#"SetCVar("fullAlpha", "1") SetCVar("SoundOutputSystem", "1")"#)
             .expect("both names are the reference's registered ones");
         assert_eq!(
             script
-                .eval::<String>(r#"return GetCVarDefault("cameraSmoothPitch")"#)
+                .eval::<String>(r#"return GetCVarDefault("fullAlpha")"#)
                 .unwrap(),
             "0"
         );
         assert_eq!(
             script
-                .eval::<String>(r#"return GetCVar("cameraSmoothPitch")"#)
+                .eval::<String>(r#"return GetCVar("fullAlpha")"#)
                 .unwrap(),
             "1"
         );
@@ -2567,7 +2602,7 @@ mod tests {
             cvars.set_from_vm(&name, &value);
         }
         let out = cvars.compose();
-        assert_eq!(out.get("cameraSmoothPitch").map(String::as_str), Some("1"));
+        assert_eq!(out.get("fullAlpha").map(String::as_str), Some("1"));
         assert_eq!(
             cvars.get("SoundOutputSystem"),
             Some("-1"),
@@ -2578,8 +2613,8 @@ mod tests {
             Some("1"),
             "but it is saved (`0x63da27`)"
         );
-        cvars.set("cameraSmoothPitch", "0");
-        assert!(!cvars.compose().contains_key("cameraSmoothPitch"));
+        cvars.set("fullAlpha", "0");
+        assert!(!cvars.compose().contains_key("fullAlpha"));
         // The camera block's range check rides along (`0x50c000`).
         let rate = cvars.set("cameraFoVSmoothSpeed", "9000");
         assert_eq!(rate, SetOutcome::Vetoed);

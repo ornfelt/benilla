@@ -88,11 +88,34 @@ const YAW_ROWS: [Names; 3] = [
     ],
 ];
 
+/// `cameraSmoothViewData<Style>Pitch{Delay,Factor}`, as [`YAW_ROWS`].
+const PITCH_ROWS: [Names; 3] = [
+    [
+        "cameraSmoothViewDataNeverPitchDelay",
+        "cameraSmoothViewDataNeverPitchFactor",
+    ],
+    [
+        "cameraSmoothViewDataSmartPitchDelay",
+        "cameraSmoothViewDataSmartPitchFactor",
+    ],
+    [
+        "cameraSmoothViewDataAlwaysPitchDelay",
+        "cameraSmoothViewDataAlwaysPitchFactor",
+    ],
+];
+
+/// Every row's names, in [`ReturnRows`]' order.
+fn names() -> impl Iterator<Item = &'static Names> {
+    let axes = YAW_ROWS.iter().chain(&PITCH_ROWS);
+    STATE_ROWS.as_flattened().iter().chain(axes)
+}
+
 /// The rows' values, `[delay in seconds, factor]`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct ReturnRows {
     state: [[[f32; 2]; 7]; 3],
     yaw: [[f32; 2]; 3],
+    pitch: [[f32; 2]; 3],
 }
 
 impl Default for ReturnRows {
@@ -105,6 +128,7 @@ impl Default for ReturnRows {
         Self {
             state: [[OFF; 7], [OFF, OFF, DRIVEN, ON, ON, ON, DRIVEN], [ON; 7]],
             yaw: [OFF, ON, ON],
+            pitch: [OFF, ON, OFF],
         }
     }
 }
@@ -123,13 +147,13 @@ fn held(v: f32) -> f32 {
 impl ReturnRows {
     /// Take the CVar `name`'s value; `false` if it is none of these rows.
     pub(super) fn set(&mut self, name: &str, value: f32) -> bool {
-        let names = STATE_ROWS.as_flattened().iter().chain(&YAW_ROWS);
         let values = self
             .state
             .as_flattened_mut()
             .iter_mut()
-            .chain(&mut self.yaw);
-        for (names, values) in names.zip(values) {
+            .chain(&mut self.yaw)
+            .chain(&mut self.pitch);
+        for (names, values) in names().zip(values) {
             for (n, v) in names.iter().zip(values) {
                 if n.eq_ignore_ascii_case(name) {
                     *v = value;
@@ -140,20 +164,33 @@ impl ReturnRows {
         false
     }
 
-    /// The yaw return's `(delay, factor)`: the yaw row's delay is added to the state's and its
-    /// factor multiplies it, each then [`held`] again (`0x510b61`, `0x510b6a`). Factor 0 cancels.
+    /// The yaw return's `(delay, factor)`; factor 0 cancels.
     pub(super) fn yaw(&self, style: FollowStyle, state: FollowState) -> (f32, f32) {
+        self.axis(style, state, self.yaw[style as usize])
+    }
+
+    /// The pitch return's.
+    pub(super) fn pitch(&self, style: FollowStyle, state: FollowState) -> (f32, f32) {
+        self.axis(style, state, self.pitch[style as usize])
+    }
+
+    /// The axis's row on the state's: its delay added and its factor multiplied, each then [`held`]
+    /// again (`0x510b61`, `0x510b6a`).
+    fn axis(&self, style: FollowStyle, state: FollowState, axis: [f32; 2]) -> (f32, f32) {
         let [delay, factor] = self.state[style as usize][state as usize].map(held);
-        let [yaw_delay, yaw_factor] = self.yaw[style as usize];
-        (held(delay + yaw_delay), held(factor * yaw_factor))
+        (held(delay + axis[0]), held(factor * axis[1]))
     }
 
     /// Every row's CVar with its value here.
     #[cfg(test)]
     pub(crate) fn named(&self) -> Vec<(&'static str, f32)> {
-        let names = STATE_ROWS.as_flattened().iter().chain(&YAW_ROWS);
-        let values = self.state.as_flattened().iter().chain(&self.yaw);
-        names
+        let values = self
+            .state
+            .as_flattened()
+            .iter()
+            .chain(&self.yaw)
+            .chain(&self.pitch);
+        names()
             .zip(values)
             .flat_map(|(n, v)| [(n[0], v[0]), (n[1], v[1])])
             .collect()
@@ -183,6 +220,11 @@ mod tests {
         assert_eq!(set("cameraSmoothSmartMoveFactor", -1.0), (0.75, 0.0));
         assert_eq!(set("cameraSmoothSmartMoveDelay", -1.0), (0.25, 0.0));
         assert!(!rows.set("cameraSmoothStyle", 1.0));
+        // The pitch has its own rows, off under Always.
+        rows.set("cameraSmoothSmartMoveFactor", 2.0);
+        rows.set("cameraSmoothViewDataSmartPitchFactor", 4.0);
+        assert_eq!(rows.pitch(smart, moving), (0.0, 8.0));
+        assert_eq!(rows.pitch(FollowStyle::Always, moving), (0.0, 0.0));
         // Its neighbours are their own.
         assert_eq!(rows.yaw(smart, FollowState::Idle), (0.25, 0.0));
         assert_eq!(rows.yaw(FollowStyle::Always, moving), (0.0, 1.0));

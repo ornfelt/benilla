@@ -43,6 +43,11 @@ pub(crate) struct CameraOptions {
     pub(crate) pivot_dx_max: f32,
     pub(crate) pivot_dy_min: f32,
     pub(crate) target_smooth_speed: f32,
+    /// `cameraHeightSmoothSpeed`, yd/s: the framing pivot's glide ([`super::camera::PivotGlide`]).
+    pub(crate) height_smooth_speed: f32,
+    /// `cameraHeightIgnoreStandState`: a zoomed-in camera stays at the standing head
+    /// ([`super::camera::PivotPreset`]).
+    pub(crate) ignore_stand_state: bool,
     pub(crate) terrain_tilt: bool,
     pub(crate) ground_smooth_speed: f32,
     /// `cameraTerrainTiltTimeMin`/`Max`, seconds, each scaled by the matrix row's `Factor`.
@@ -83,6 +88,8 @@ pub(crate) fn on_cvar(
         "camerapivotdxmax" => opts.pivot_dx_max = v,
         "camerapivotdymin" => opts.pivot_dy_min = v,
         "cameratargetsmoothspeed" => opts.target_smooth_speed = v,
+        "cameraheightignorestandstate" => opts.ignore_stand_state = ev.flag(),
+        "cameraheightsmoothspeed" => opts.height_smooth_speed = v,
         "cameraterraintilt" => opts.terrain_tilt = v != 0.0,
         "cameragroundsmoothspeed" => opts.ground_smooth_speed = v,
         "cameraterraintilttimemin" => opts.tilt_time_min = v,
@@ -107,6 +114,8 @@ impl Default for CameraOptions {
             pivot_dx_max: PIVOT_DX_MAX_DEFAULT,
             pivot_dy_min: PIVOT_DY_MIN_DEFAULT,
             target_smooth_speed: TARGET_SMOOTH_SPEED_DEFAULT,
+            height_smooth_speed: super::camera::CAM_PIVOT_SMOOTH_SPEED,
+            ignore_stand_state: false,
             terrain_tilt: false,
             ground_smooth_speed: GROUND_SMOOTH_SPEED_DEFAULT,
             tilt_time_min: TILT_TIME_MIN_DEFAULT,

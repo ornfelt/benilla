@@ -1,9 +1,9 @@
 //! The camera's swim framing pivot. Per frame `0x50f880` picks one of three presets: `cam+0x124`
 //! while swimming (movement flag `0x200000`), else `cam+0x11c` or `cam+0x120` split on
-//! `cam+0x198 < 1.8315`, a pair benilla serves with one standing height. `0x50ca90` builds all
-//! three from `attach17.z + 0.0972` and lowers only `+0x124`, by `S * (Stand.max.z - Swim.max.z)`
-//! over the `0x711a20` boxes of sequences 0 and 42 (`0x50cccf`, `0x50ccde`, `0x50ccf6`). For the
-//! Human Male at scale 1 the binary gives `+0x11c = +0x120 = 1.9002692`, `+0x124 = 1.5120120`.
+//! `cam+0x198 < 1.8315`. `0x50ca90` builds all three from `attach17.z + 0.0972`, lowers `+0x124` by
+//! `S * (Stand.max.z - Swim.max.z)` over the `0x711a20` boxes of sequences 0 and 42 (`0x50cccf`,
+//! `0x50ccde`, `0x50ccf6`), and `+0x11c` by the stand state's pose. For a standing Human Male at
+//! scale 1 the binary gives `+0x11c = +0x120 = 1.9002692`, `+0x124 = 1.5120120`.
 
 use benilla_formats::{load_m2_bounds, open_chain};
 
@@ -65,4 +65,29 @@ fn the_drop_is_per_model_and_zero_for_a_body_with_no_swim_sequence() {
             b.swim_pivot_drop
         );
     }
+}
+
+/// The near preset `+0x11c` drops by the pose's box in the same way (`0x50cdeb`), by stand state.
+#[test]
+fn the_near_preset_drops_by_the_stand_states_pose() {
+    let data = benilla_formats::wow_data_or_skip!();
+    let mut chain = open_chain(&data).expect("open chain");
+    let mut drops = |path: &str| {
+        load_m2_bounds(&mut chain, path)
+            .unwrap_or_else(|e| panic!("bounds {path}: {e}"))
+            .posture_pivot_drops
+    };
+
+    // Stand's max.z 2.0109205 less Sit's 0.9910778, and so on. The model authors no Dead (6).
+    let human = [
+        0.0, 1.0198427, 0.0, 1.5726941, 0.629148, 0.5302136, 0.2996309, 0.0, 0.8283575,
+    ];
+    let got = drops("Character\\Human\\Male\\HumanMale.mdx");
+    for (state, (got, want)) in got.iter().zip(human).enumerate() {
+        assert!(
+            (got - want).abs() < 1e-5,
+            "state {state}: {got}, not {want}"
+        );
+    }
+    assert_eq!(drops("Creature\\Chicken\\Chicken.mdx"), [0.0; 9]);
 }
