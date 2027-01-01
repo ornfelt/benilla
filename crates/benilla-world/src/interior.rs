@@ -7,10 +7,7 @@
 //! into an SH probe. Indoors is the lighting class (`[node+0xc]`: outdoor iff `MOGI & 0x48`), not
 //! the zone-text bit, which calls `0x40`-only streets indoors. One verdict per unit, at its anchor.
 
-use std::collections::HashSet;
-
 use benilla_assets::{cap96, floor168, AdtTile, WmoModel};
-use bevy::asset::AssetId;
 use bevy::ecs::lifecycle::HookContext;
 use bevy::ecs::relationship::RelationshipTarget as _;
 use bevy::ecs::world::DeferredWorld;
@@ -29,11 +26,12 @@ use benilla_assets::materials::WowModelMaterial;
 /// classify and footprint chain every tick (`0x69e280`), so the MOCV light must never step.
 const RESAMPLE_DIST_SQ: f32 = 1e-4;
 
-/// The resident WMO placements, as a change signal: a building streaming in under a standing NPC
-/// must re-light it. Rebuilt each frame by [`crate::terrain_stream`].
+/// The resident WMO placements by their [`WmoPortalInstance`], as a change signal: a building
+/// streaming in under a standing NPC must re-light and re-room it, a second copy of one already
+/// resident too. Rebuilt each frame by [`crate::terrain_stream`].
 #[derive(Resource, Default)]
 pub struct WmoResidency {
-    resident: HashSet<AssetId<WmoModel>>,
+    resident: bevy::ecs::entity::EntityHashSet,
     generation: u32,
 }
 
@@ -44,10 +42,10 @@ impl WmoResidency {
     }
 
     /// Bumps the generation only on a real change, so the per-frame rebuild keeps anchors settled.
-    pub(crate) fn update(&mut self, next: impl IntoIterator<Item = AssetId<WmoModel>>) {
-        let next_ids: HashSet<AssetId<WmoModel>> = next.into_iter().collect();
-        if next_ids != self.resident {
-            self.resident = next_ids;
+    pub(crate) fn update(&mut self, next: impl IntoIterator<Item = Entity>) {
+        let next: bevy::ecs::entity::EntityHashSet = next.into_iter().collect();
+        if next != self.resident {
+            self.resident = next;
             self.generation = self.generation.wrapping_add(1);
         }
     }

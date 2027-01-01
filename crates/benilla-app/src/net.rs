@@ -271,6 +271,19 @@ pub(crate) fn current_turn(s: &MoveSpeeds, flags: u32) -> f32 {
     }
 }
 
+/// The chord of an arc through `turn` radians: how far it lies off the heading at either end, and
+/// its length over the arc's. A mover that turns as it travels goes round a circle of radius speed
+/// over turn rate (`0x7c52c0`), whatever the frame's length.
+pub(crate) fn arc_chord(turn: f32) -> (f32, f32) {
+    let half = turn * 0.5;
+    let shrink = if half.abs() < 1.0e-3 {
+        1.0 - half * half / 6.0
+    } else {
+        half.sin() / half
+    };
+    (half, shrink)
+}
+
 /// A streamed object's descriptor fields, seeded by the create block and merged with each
 /// `Values` delta. Speeds and pose are movement-block data, not here.
 #[derive(Component, Clone, Default)]
