@@ -1951,6 +1951,9 @@ pub(crate) enum ClientCommand {
     /// `CMSG_LOGOUT_REQUEST`: `SMSG_LOGOUT_COMPLETE` becomes a [`LoggedOutMessage`] and a
     /// reconnect to character select.
     Logout,
+    /// Nothing on the wire: the app has left a world whose link is kept, its interface shut down,
+    /// so the write thread hands the link back to character select behind everything sent before.
+    WorldLeft,
     /// `CMSG_LOGOUT_CANCEL`; acked by `SMSG_LOGOUT_CANCEL_ACK`.
     LogoutCancel,
     /// `CMSG_JOIN_CHANNEL`: `/join` and the zone auto-join.

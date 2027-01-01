@@ -115,14 +115,16 @@ impl AreaSoundCatalog {
         self.ghost_music
     }
 
-    /// A `ZoneIntroMusicTable` row by id, for a `WMOAreaTable.IntroSound` interior override.
-    pub fn intro(&self, id: u32) -> Option<&ZoneIntroEntry> {
-        self.intros.get(&id)
-    }
-
-    /// A `SoundAmbience` row by id, for a WMO interior override.
-    pub fn ambience_row(&self, id: u32) -> Option<&SoundAmbienceEntry> {
-        self.ambience.get(&id)
+    /// An indoor player's audio rows, the building's alone: a field it leaves at 0 is silence, never
+    /// the terrain area's (`0x67e5c4` takes `0x67e670` and not `0x67e7f0`).
+    pub fn indoor(&self, sound: &crate::WmoAreaSound) -> AreaAudio<'_> {
+        AreaAudio {
+            area_name: "",
+            music: self.zone_music.get(&sound.zone_music),
+            intro: self.intros.get(&sound.intro_sound),
+            ambience: self.ambience.get(&sound.ambience),
+            sound_provider: sound.sound_provider,
+        }
     }
 
     /// An `areaId`'s audio rows, each id left `0` taken from the nearest ancestor up

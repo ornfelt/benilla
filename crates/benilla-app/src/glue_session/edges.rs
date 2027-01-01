@@ -54,6 +54,28 @@ fn enter_on_connected(
     }
 }
 
+/// A world session over with its link kept (a logout, a refused login): once the world's state is
+/// left, and its `OnExit` has run the interface's shutdown, the IO thread is told it may take the
+/// link back to character select. What the shutdown sends goes out first, as the reference's
+/// teardown sends on the open link (`0x5aaeca` → `0x401ee0`). A refused login that never reached
+/// the world is told at once. A quit's process ends in the world, and with it the link.
+pub(crate) fn hand_back_link(
+    mut msgs: MessageReader<crate::net::DisconnectedMessage>,
+    state: Res<State<ClientState>>,
+    net: Option<Res<crate::net::NetCommands>>,
+    mut owed: Local<bool>,
+) {
+    *owed |= msgs
+        .read()
+        .any(|m| m.end == benilla_protocol::SessionEnd::LoggedOut);
+    if *owed && *state.get() != ClientState::InWorld {
+        *owed = false;
+        if let Some(net) = net {
+            let _ = net.0.send(crate::net::ClientCommand::WorldLeft);
+        }
+    }
+}
+
 /// A glue entry ([`EnteredWorldMessage`] outside the world) opens the world on the pick's map, as
 /// the reference's state 8 opens it at the record's map before the login (`0x46c236` →
 /// `0x401570`): `SMSG_LOGIN_VERIFY_WORLD` only moves it, and its handler ignores that map
@@ -256,6 +278,49 @@ mod tests {
              `pending_pick`, so keeping it would re-enter the character just refused, forever",
         );
         assert!(rx.try_recv().is_err(), "nothing picked again");
+    }
+
+    /// The link is handed back behind what the world's shutdown sends, whether the world was
+    /// reached or not, and once.
+    #[test]
+    fn the_link_goes_back_behind_the_shutdowns_sends() {
+        use crate::net::{ClientCommand, DisconnectedMessage, NetCommands};
+        use benilla_protocol::SessionEnd;
+        for (state, end, expected) in [
+            (
+                ClientState::InWorld,
+                SessionEnd::LoggedOut,
+                &["CancelTrade", "WorldLeft"][..],
+            ),
+            (
+                ClientState::CharSelect,
+                SessionEnd::LoggedOut,
+                &["WorldLeft"],
+            ),
+            (ClientState::InWorld, SessionEnd::Lost, &["CancelTrade"]),
+        ] {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            let mut app = App::new();
+            app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+                .insert_state(state)
+                .insert_resource(NetCommands(tx))
+                .add_message::<DisconnectedMessage>()
+                .add_systems(OnExit(ClientState::InWorld), |net: Res<NetCommands>| {
+                    net.0.send(ClientCommand::CancelTrade).expect("the channel");
+                })
+                .add_systems(Update, hand_back_link);
+            app.update();
+            app.world_mut()
+                .write_message(DisconnectedMessage::new("over".into(), end));
+            app.update();
+            app.world_mut()
+                .resource_mut::<NextState<ClientState>>()
+                .set(ClientState::CharSelect);
+            app.update();
+            app.update();
+            let sent: Vec<String> = rx.try_iter().map(|c| format!("{c:?}")).collect();
+            assert_eq!(sent, expected, "{state:?} {end:?}");
+        }
     }
 
     /// A logout, or a refused login, and the roster the kept link sends right behind it can land

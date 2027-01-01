@@ -14,9 +14,7 @@ use crate::liquid::{
 };
 use crate::surface::SurfaceUnderfoot;
 use crate::terrain_stream::CurrentArea;
-use crate::wmo_portal::{
-    CameraInteriorClaim, CurrentAreaInterior, CurrentWmoInterior, PlayerAreaRoom, UnitWmoRoom,
-};
+use crate::wmo_portal::{CameraInteriorClaim, CurrentAreaInterior, PlayerAreaRoom, UnitWmoRoom};
 
 /// Whose question it is: inside a building only the subject's own group's liquid answers, outdoors
 /// the exterior groups' and the ADT's.
@@ -117,10 +115,9 @@ pub struct WorldPoint<'w, 's> {
     unit_rooms: Query<'w, 's, &'static UnitWmoRoom>,
     underwater: Res<'w, Underwater>,
     surface: SurfaceUnderfoot<'w, 's>,
-    /// Where the player is, as three answers that disagree on purpose: the finest MCNK area (the
-    /// client's own `GetAreaID`), the render-ray interior claim and the zone-text one.
+    /// Where the player is, as two answers: the finest area (the client's own `GetAreaID`) and the
+    /// zone-text interior claim.
     area: Res<'w, CurrentArea>,
-    interior: Res<'w, CurrentWmoInterior>,
     area_interior: Res<'w, CurrentAreaInterior>,
     area_room: Res<'w, PlayerAreaRoom>,
     wmo_areas: Option<Res<'w, crate::wmo_portal::WmoAreas>>,
@@ -139,7 +136,6 @@ pub fn init_world_point_resources(world: &mut bevy::prelude::World) {
     world.init_resource::<bevy::prelude::Assets<benilla_assets::AdtTile>>();
     world.init_resource::<crate::terrain_stream::TerrainStreamer>();
     world.init_resource::<CurrentArea>();
-    world.init_resource::<CurrentWmoInterior>();
     world.init_resource::<CurrentAreaInterior>();
     world.init_resource::<PlayerAreaRoom>();
     world.init_resource::<crate::terrain_stream::ViewFocus>();
@@ -271,28 +267,9 @@ impl WorldPoint<'_, '_> {
         self.surface.indoors_at(feet_world)
     }
 
-    /// The player's render interior claim: the `WMOAreaTable` join keys of the group the down-ray
-    /// under the character finds (under the camera when there is no body), or `None` in the open
-    /// world. The interior audio reads it.
-    pub fn interior(&self) -> Option<crate::wmo_portal::WmoInteriorKeys> {
-        self.interior.0
-    }
-
-    /// The `WMOAreaTable` row of the player's room (its `AreaTable` id and audio keys), by
-    /// exact group row, then the whole-WMO default, then name set 0; `None` in the open world or
-    /// without client data.
-    pub fn interior_row(&self) -> Option<benilla_formats::WmoArea> {
-        let keys = self.interior()?;
-        let areas = self.wmo_areas.as_ref()?;
-        areas
-            .0
-            .resolve(keys.wmo_id, keys.name_set, keys.group_area_id)
-    }
-
-    /// The two exact-key `WMOAreaTable` rows zone-text naming reads (`0x67e670`): the hit group's,
-    /// which sets the subzone, and the WMO's default (`-1`) row, which may override the zone, with
-    /// the claim's keys for dedup. No name-set fallback, unlike [`Self::interior_row`]: the
-    /// reference names a room only by exact key.
+    /// The two exact-key `WMOAreaTable` rows the indoor area update reads for its names and its
+    /// sound (`0x67e670`): the hit group's, which sets the subzone, and the WMO's default (`-1`)
+    /// row, which may override the zone, with the claim's keys for dedup. No name-set fallback (`0x7ccde0`).
     pub fn area_interior_rows(
         &self,
     ) -> Option<(

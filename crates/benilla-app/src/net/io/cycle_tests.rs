@@ -726,13 +726,24 @@ const GUID: u64 = 0x2a;
 
 /// The world session's end after `ended`: the event itself, then the teardown edge with the link
 /// kept, a `Disconnected` that ends in a logout.
-fn expect_back(
-    events: &crossbeam_channel::Receiver<SessionEvent>,
-    ended: fn(&SessionEvent) -> bool,
-) {
-    let ev = next_event(events);
+fn expect_back(cycles: &fake::Cycles, ended: fn(&SessionEvent) -> bool) {
+    expect_teardown(cycles, ended);
+    leave(cycles);
+}
+
+/// The app's answer to the teardown edge, its interface shut down.
+fn leave(cycles: &fake::Cycles) {
+    cycles
+        .commands
+        .send(crate::net::ClientCommand::WorldLeft)
+        .unwrap();
+}
+
+/// [`expect_back`] up to the teardown edge, the app still in the world.
+fn expect_teardown(cycles: &fake::Cycles, ended: fn(&SessionEvent) -> bool) {
+    let ev = next_event(&cycles.events);
     assert!(ended(&ev), "expected the world session's end, got {ev:?}");
-    match next_event(events) {
+    match next_event(&cycles.events) {
         SessionEvent::Disconnected { end, .. } => {
             assert_eq!(end, benilla_protocol::SessionEnd::LoggedOut)
         }
@@ -753,7 +764,7 @@ fn a_logout_returns_to_character_select_on_the_same_link() {
         .commands
         .send(crate::net::ClientCommand::Logout)
         .unwrap();
-    expect_back(&cycles.events, |ev| matches!(ev, SessionEvent::LoggedOut));
+    expect_back(&cycles, |ev| matches!(ev, SessionEvent::LoggedOut));
     assert!(
         cycles
             .events
@@ -774,6 +785,39 @@ fn a_logout_returns_to_character_select_on_the_same_link() {
     assert_eq!(world.authentications(), 1, "no second CMSG_AUTH_SESSION");
     assert_eq!(world.open(), 1, "the world link is kept");
     assert_eq!(realmd.logons(), 1, "no realmd logon");
+}
+
+/// What the interface's shutdown sends after `SMSG_LOGOUT_COMPLETE` goes out on the kept link, as
+/// `0x5aaeca` → `0x401ee0` sends its `CMSG_CANCEL_TRADE`s (`0x4bf220`, `0x490be4`), and ahead of
+/// the select screen's roster ask, however long the app takes to leave the world.
+#[test]
+fn what_the_shutdown_sends_after_a_logout_goes_out_before_the_roster_ask() {
+    use crate::net::ClientCommand;
+    let (realmd, world) = fake::servers(|world| vec![FakeRealm::new(REALM, world)]);
+    let cycles = fake::spawn_cycles();
+    let epoch = enter_world(&cycles, &realmd);
+    cycles.commands.send(ClientCommand::Logout).unwrap();
+    expect_teardown(&cycles, |ev| matches!(ev, SessionEvent::LoggedOut));
+    thread::sleep(std::time::Duration::from_millis(100));
+    cycles.commands.send(ClientCommand::CancelTrade).unwrap();
+    cycles.commands.send(ClientCommand::CancelTrade).unwrap();
+    leave(&cycles);
+    assert_eq!(ask_roster(&cycles), epoch);
+    let sent = world.sent.lock().unwrap().clone();
+    let tail: Vec<u16> = sent
+        .iter()
+        .copied()
+        .skip_while(|&op| op != opcode::CMSG_LOGOUT_REQUEST)
+        .collect();
+    assert_eq!(
+        tail,
+        [
+            opcode::CMSG_LOGOUT_REQUEST,
+            opcode::CMSG_CANCEL_TRADE,
+            opcode::CMSG_CANCEL_TRADE,
+            opcode::CMSG_CHAR_ENUM,
+        ]
+    );
 }
 
 /// `EnterWorld` closes the realmd link (`CLoginMgr::Cancel`, `0x46b70c` → `0x5b3320`); it stays up
@@ -810,7 +854,7 @@ fn change_realm_after_a_logout_dials_realmd_again() {
         .commands
         .send(crate::net::ClientCommand::Logout)
         .unwrap();
-    expect_back(&cycles.events, |ev| matches!(ev, SessionEvent::LoggedOut));
+    expect_back(&cycles, |ev| matches!(ev, SessionEvent::LoggedOut));
     ask_roster(&cycles);
     assert_eq!(realmd.logons(), 1);
     cycles.realm.send(RealmRequest::Refresh).unwrap();
@@ -847,7 +891,7 @@ fn a_packet_left_in_flight_by_the_world_does_not_cost_the_link() {
         .commands
         .send(crate::net::ClientCommand::Logout)
         .unwrap();
-    expect_back(&cycles.events, |ev| matches!(ev, SessionEvent::LoggedOut));
+    expect_back(&cycles, |ev| matches!(ev, SessionEvent::LoggedOut));
     assert_eq!(ask_roster(&cycles), epoch, "the roster past the leftovers");
     assert_eq!(world.open(), 1, "the world link is kept");
 }
@@ -972,7 +1016,7 @@ fn a_refused_login_returns_to_character_select_on_the_same_link() {
     world.refuse_logins();
     let cycles = fake::spawn_cycles();
     let epoch = enter_world(&cycles, &realmd);
-    expect_back(&cycles.events, |ev| {
+    expect_back(&cycles, |ev| {
         matches!(ev, SessionEvent::CharacterLoginFailed { result: 1 })
     });
     assert!(

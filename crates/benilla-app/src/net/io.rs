@@ -20,8 +20,9 @@
 //! sequences and never sleeps.
 //!
 //! One long-lived write thread drains [`ClientCommand`](super::ClientCommand)s; each world entry
-//! hands it the [`WorldWriter`] over a swap channel, and a logout takes it back, so there is only
-//! ever one writer.
+//! hands it the [`WorldWriter`] over a swap channel, and a logout takes it back once the app has
+//! left the world ([`ClientCommand::WorldLeft`](super::ClientCommand::WorldLeft)), so there is
+//! only ever one writer and the interface's shutdown still sends.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -297,8 +298,9 @@ enum Cycle {
 pub(super) enum WriterSwap {
     /// A world entry's writer.
     Install(WorldWriter),
-    /// The world session is over and the link kept: the writer goes back to the read thread on
-    /// this reply, and commands drop until the next install.
+    /// The world session is over and the link kept: at the app's
+    /// [`ClientCommand::WorldLeft`](super::ClientCommand::WorldLeft) the writer goes back to the
+    /// read thread on this reply, and commands drop until the next install.
     Reclaim(Sender<WorldWriter>),
 }
 
@@ -1150,7 +1152,11 @@ fn world(
                 StreamEnd::Back(reason) => reason,
             };
             // The world is torn down (`0x401ee0`'s shutdown) and the link kept: the app's teardown
-            // edge, then the session joined again at the character park.
+            // edge, then the session joined again at the character park. The writer is asked for
+            // ahead of the edge, so the write thread knows of it before the app's answer.
+            let Some(returned) = reclaim(writer_tx) else {
+                return Ok(WorldEnd::Cycle(Cycle::Exit));
+            };
             if events_tx
                 .send(SessionEvent::Disconnected {
                     reason: reason.into(),
@@ -1160,7 +1166,9 @@ fn world(
             {
                 return Ok(WorldEnd::Cycle(Cycle::Exit));
             }
-            let Some(writer) = reclaim(writer_tx)? else {
+            // Back once the app's shutdown has sent its last; an error is the write thread gone
+            // (app exit).
+            let Ok(writer) = returned.recv() else {
                 return Ok(WorldEnd::Cycle(Cycle::Exit));
             };
             session = WorldSession::rejoin(reader, writer)?;
@@ -1312,18 +1320,16 @@ fn note_warden(session: &WorldSession, noted: &mut bool) {
     }
 }
 
-/// Takes the world writer back from the write thread, the world session over and the link kept.
-/// `None` once the write thread is gone (app exit).
-fn reclaim(writer_tx: &Sender<WriterSwap>) -> Result<Option<WorldWriter>> {
+/// Asks the write thread for the world writer, the world session over and the link kept; it comes
+/// on the receiver once the app has left the world. `None` with the write thread gone (app exit).
+///
+/// The reference's teardown sends on the link it keeps: `SMSG_LOGOUT_COMPLETE`'s handler runs
+/// `0x401ee0` in place (`0x5aaeca`), whose sweep and shutdown cancel the trade (`0x4bf220`,
+/// `0x490be4`) and run the addons' last handlers with the connection up.
+fn reclaim(writer_tx: &Sender<WriterSwap>) -> Option<Receiver<WorldWriter>> {
     let (reply, returned) = crossbeam_channel::bounded(1);
-    if writer_tx.send(WriterSwap::Reclaim(reply)).is_err() {
-        return Ok(None);
-    }
-    // The install went ahead of this on the same channel, so the writer is there to return.
-    returned
-        .recv()
-        .map(Some)
-        .map_err(|_| anyhow!("the write thread held no world writer to return"))
+    writer_tx.send(WriterSwap::Reclaim(reply)).ok()?;
+    Some(returned)
 }
 
 /// `WOW_REFUSE_LOGIN=1` makes the server refuse the run's first character login, which cannot be
@@ -1349,6 +1355,7 @@ fn refuse_once(guid: u64) -> u64 {
 fn apply_swap(
     swap: WriterSwap,
     writer: &mut Option<WorldWriter>,
+    owed: &mut Option<Sender<WorldWriter>>,
     warned: &mut u32,
     ping_tick: &mut Receiver<Instant>,
     ping_clock: &Mutex<PingClock>,
@@ -1356,6 +1363,7 @@ fn apply_swap(
     match swap {
         WriterSwap::Install(w) => {
             *writer = Some(w);
+            *owed = None;
             *warned = 0;
             // The link's own timer goes on from its connect or its last ping, at character select
             // too.
@@ -1365,9 +1373,7 @@ fn apply_swap(
         }
         WriterSwap::Reclaim(reply) => {
             *ping_tick = crossbeam_channel::never();
-            if let Some(w) = writer.take() {
-                let _ = reply.send(w);
-            }
+            *owed = Some(reply);
         }
     }
 }
@@ -1380,6 +1386,8 @@ pub(super) fn writer_loop(
     ping_clock: &Mutex<PingClock>,
 ) {
     let mut writer: Option<WorldWriter> = None;
+    // Where the writer goes once the app has left the world.
+    let mut owed: Option<Sender<WorldWriter>> = None;
     let mut warned = 0u32;
     // Armed at connect and re-armed by each send, never free-running: the reference pings when
     // `now - lastSent - 30000 >= 0` (`0x537ff0`), with `lastSent` stamped at connect (`0x537bcf`).
@@ -1387,7 +1395,14 @@ pub(super) fn writer_loop(
     loop {
         crossbeam_channel::select! {
             recv(writer_rx) -> w => match w {
-                Ok(swap) => apply_swap(swap, &mut writer, &mut warned, &mut ping_tick, ping_clock),
+                Ok(swap) => apply_swap(
+                    swap,
+                    &mut writer,
+                    &mut owed,
+                    &mut warned,
+                    &mut ping_tick,
+                    ping_clock,
+                ),
                 // The read thread ended (app exit). A disconnected receiver is always ready and
                 // would spin the select, so stop selecting it.
                 Err(_) => writer_rx = crossbeam_channel::never(),
@@ -1413,7 +1428,22 @@ pub(super) fn writer_loop(
                 // the app sends on that announcement finds it here even when this wake-up took
                 // the command first, whether no writer is held or a lost link's dead one is.
                 while let Ok(swap) = writer_rx.try_recv() {
-                    apply_swap(swap, &mut writer, &mut warned, &mut ping_tick, ping_clock);
+                    apply_swap(
+                        swap,
+                        &mut writer,
+                        &mut owed,
+                        &mut warned,
+                        &mut ping_tick,
+                        ping_clock,
+                    );
+                }
+                if matches!(cmd, ClientCommand::WorldLeft) {
+                    if let Some(reply) = owed.take() {
+                        if let Some(w) = writer.take() {
+                            let _ = reply.send(w);
+                        }
+                    }
+                    continue;
                 }
                 let Some(w) = writer.as_mut() else {
                     // No live writer: the command is dropped, and both lines name it.
@@ -1433,6 +1463,8 @@ pub(super) fn writer_loop(
                     continue;
                 };
                 let result = match cmd {
+                    // Answered above, writer or none.
+                    ClientCommand::WorldLeft => Ok(()),
                     ClientCommand::Move {
                         kind,
                         flags,

@@ -246,9 +246,9 @@ const PROBES: &[(&str, Probe)] = &[
     ("WMOAreaTable.AreaName", |c| {
         let cat = crate::load_wmo_area_catalog(c).unwrap();
         some([cat
-            .resolve(53, 2, 9999)
-            .or_else(|| cat.resolve(53, 0, 9999))
-            .map(|a| a.name)])
+            .default_row(53, 2)
+            .or_else(|| cat.default_row(53, 0))
+            .map(|a| a.name.clone())])
     }),
     ("WorldStateUI.Text, Tooltip, DynamicTooltip", |c| {
         let cat = crate::load_world_state_ui_catalog(c).unwrap();

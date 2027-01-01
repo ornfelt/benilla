@@ -226,7 +226,7 @@ pub use weapon_swing::{load_weapon_swing_catalog, WeaponSwingCatalog};
 mod material;
 pub use material::{load_material_catalog, MaterialCatalog};
 mod wmo_area;
-pub use wmo_area::{load_wmo_area_catalog, WmoArea, WmoAreaCatalog};
+pub use wmo_area::{load_wmo_area_catalog, WmoArea, WmoAreaCatalog, WmoAreaSound};
 mod spells;
 pub use spells::{
     cc_exemption, grants_immunity, load_shapeshift_forms, load_spell_cast_times,
