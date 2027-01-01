@@ -421,15 +421,9 @@ pub(super) fn facing_rate(orientation: f32, target: f32, left_s: f32) -> Option<
 }
 
 /// The chord of a turn at `rate` over `dt` from `facing`: the heading it lies along and its length
-/// over the arc's. A mover that turns as it travels goes round a circle of radius speed over rate
-/// (`0x7c52c0`), whatever the frame's length.
+/// over the arc's ([`crate::net::arc_chord`]).
 fn chord(facing: f32, rate: f32, dt: f32) -> (f32, f32) {
-    let half = rate * dt * 0.5;
-    let shrink = if half.abs() < 1.0e-3 {
-        1.0 - half * half / 6.0
-    } else {
-        half.sin() / half
-    };
+    let (half, shrink) = crate::net::arc_chord(rate * dt);
     (facing + half, shrink)
 }
 

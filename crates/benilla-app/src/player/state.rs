@@ -465,6 +465,10 @@ pub(crate) struct Player {
     /// The fraction of a millisecond the last frames left over: the resolver runs in whole
     /// milliseconds, as the reference's tick does.
     pub(crate) ms_carry: f32,
+    /// How far the turn keys took the facing this frame, radians, left positive: the step goes
+    /// round that arc, off which it ends ([`super::mover`]). Zero for a facing set outright, by the
+    /// mouse or the drunk veer, which the step leaves straight along.
+    pub(crate) step_turn: f32,
     /// The liquid surface over our feet as the last movement tick stored it (Bevy Y). The camera's
     /// water corridor reads this a frame late, as the reference's camera reads the tick's cache
     /// through the field accessor `0x670630`; the lag keeps its depth off a band edge.

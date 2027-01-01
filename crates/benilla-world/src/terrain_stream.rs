@@ -1630,16 +1630,15 @@ fn sync_interior_volumes(placements: Res<Placements>, mut vols: ResMut<WmoReside
     vols.update(spawned_wmos(&placements));
 }
 
-/// The models of the WMO placements that are in the world.
-fn spawned_wmos(placements: &Placements) -> impl Iterator<Item = AssetId<WmoModel>> + '_ {
+/// The portal instances of the WMO placements that are in the world: what a room is named by. One
+/// with none, a portal-less building without an area, is no room's.
+fn spawned_wmos(placements: &Placements) -> impl Iterator<Item = Entity> + '_ {
     placements
         .wmos
         .iter()
         .filter_map(|uid| placements.by_id.get(uid))
-        .filter_map(|p| match (&p.model, p.spawned) {
-            (ModelHandle::Wmo(h), true) => Some(h.id()),
-            _ => None,
-        })
+        .filter(|p| p.spawned)
+        .filter_map(|p| p.portal_instance)
 }
 
 /// Hand the dead tile's surviving M2 placements to a still-loaded referrer and queue a respawn:
@@ -2226,10 +2225,29 @@ mod straddler_tests {
         assert_eq!(spawned_wmos(&placements).count(), 0, "not in the world yet");
         placements.by_id.get_mut(&7).unwrap().spawned = true;
         placements.by_id.get_mut(&9).unwrap().spawned = true;
-        let ModelHandle::Wmo(model) = &placements.by_id[&9].model else {
-            panic!("a building");
+        let instance = app.world_mut().spawn_empty().id();
+        placements.by_id.get_mut(&9).unwrap().portal_instance = Some(instance);
+        assert_eq!(spawned_wmos(&placements).collect::<Vec<_>>(), [instance]);
+
+        // A second copy of the same model is another building: the units it streams in under look
+        // for their room again.
+        let mut residency = WmoResidency::default();
+        residency.update(spawned_wmos(&placements));
+        let one = residency.generation();
+        residency.update(spawned_wmos(&placements));
+        assert_eq!(residency.generation(), one, "nothing changed");
+        let copy = WmoInstance {
+            unique_id: 10,
+            ..w.clone()
         };
-        assert_eq!(spawned_wmos(&placements).collect::<Vec<_>>(), [model.id()]);
+        register_wmo(&mut placements, &server, &copy);
+        let second = app.world_mut().spawn_empty().id();
+        let p = placements.by_id.get_mut(&10).unwrap();
+        (p.spawned, p.portal_instance) = (true, Some(second));
+        residency.update(spawned_wmos(&placements));
+        assert_ne!(residency.generation(), one, "the copy counts");
+        placements.by_id.remove(&10);
+        placements.wmos.remove(&10);
 
         let mut queue = bevy::ecs::world::CommandQueue::default();
         let mut commands = Commands::new(&mut queue, app.world());

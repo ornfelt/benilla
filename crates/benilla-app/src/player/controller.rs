@@ -657,6 +657,7 @@ pub(super) fn control(
             turn_delta = turn * rate * dt;
             player.face_yaw += turn_delta;
         }
+        player.step_turn = turn_delta;
         // The drunk veer: while moving, the wobble adds to the facing every frame and commits
         // through the facing setter, so it streams like a turn (`0x60aa70`-`0x60aab7`,
         // `0x60de30`); a held keyboard turn skips it (`0x60aa5a`). Both yaw conventions grow

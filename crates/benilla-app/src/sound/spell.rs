@@ -1,6 +1,7 @@
 //! Spell-visual kit sounds: [`SpellKitSound`] (the kit's `SoundEntries.dbc` id, `SpellVisualKit`
 //! field 13) played at the casting unit, split as the reference's looping test (`0x458830`)
-//! splits it. A plain kit is a positioned one-shot (`0x458870`); a looping kit (Fireball's
+//! splits it. A plain kit, and any a cast or an impact plays, is a positioned one-shot (`0x458870`);
+//! a looping kit (Fireball's
 //! buildup 702, Arcane Missiles' hum 3136) is a channel tracked to the caster (`0x61fec0`),
 //! reaped by [`SpellKitSound::StopHold`] as the reference kills the effect's sound at `0x614150`,
 //! keyed by the spell whose kit rang it ([`HoldLoops`]).
@@ -164,26 +165,28 @@ fn route_spell_kit_sounds(
     };
     let listener = listener.pos;
     // One ring per unit and kit per frame: the impact flash and the aura watcher's add edge can
-    // both play a state kit in one packet burst. Plays in different frames both ring.
-    let mut played_now: Vec<(Entity, u32)> = Vec::new();
+    // both play a state kit in one packet burst. A bare one-shot is no loop's ring. Plays in
+    // different frames both ring.
+    let mut played_now: Vec<(Entity, u32, bool)> = Vec::new();
     // Each edge where it falls: every play a router stamps is written ahead of the visuals set
     // that raises a rebuild, and the rebuild's replay after it.
     for ev in events.read() {
         for stop in hold_loops.stops(ev) {
             super::kit::stop_source_kit_with(&mut out, stop.entity, stop.kit_sound, stop.fade);
         }
-        let (entity, spell_id, kit_sound, cast_hold, at) = match *ev {
+        let (entity, spell_id, kit_sound, once, cast_hold, at) = match *ev {
             SpellKitSound::Play {
                 entity,
                 spell_id,
                 kit_sound,
+                once,
                 cast_hold,
                 at,
             } => {
-                if played_now.contains(&(entity, kit_sound)) {
+                if played_now.contains(&(entity, kit_sound, once)) {
                     continue;
                 }
-                (entity, spell_id, kit_sound, cast_hold, at)
+                (entity, spell_id, kit_sound, once, cast_hold, at)
             }
             // The replay rings afresh, a ring this frame or not.
             SpellKitSound::Replay {
@@ -192,7 +195,7 @@ fn route_spell_kit_sounds(
                 kit_sound,
                 cast_hold,
                 at,
-            } => (entity, spell_id, kit_sound, cast_hold, Some(at)),
+            } => (entity, spell_id, kit_sound, false, cast_hold, Some(at)),
             SpellKitSound::PlayAt { pos, kit_sound } => {
                 // A bare positional one-shot with no owner or dedup: its one caller is a
                 // missile's ground arrival.
@@ -216,9 +219,9 @@ fn route_spell_kit_sounds(
             | SpellKitSound::Rebuilt { .. }
             | SpellKitSound::Release { .. } => continue,
         };
-        played_now.push((entity, kit_sound));
+        played_now.push((entity, kit_sound, once));
         let pos = transforms.get(entity).map(|t| t.translation).ok();
-        let looping = kit_looping(&kits, kit_sound);
+        let looping = !once && kit_looping(&kits, kit_sound);
         // The line a headless probe greps to prove a spell's sound fired.
         debug!("spell kit sound {kit_sound} on {entity:?} (looping {looping})");
         let played = if looping {
@@ -237,7 +240,7 @@ fn route_spell_kit_sounds(
                 },
             )
         } else {
-            play_kit(
+            play_kit_ext(
                 &mut kits,
                 &assets,
                 &mut out,
@@ -246,6 +249,7 @@ fn route_spell_kit_sounds(
                 KitRef::Id(kit_sound),
                 pos,
                 SoundCategory::Sfx,
+                PlayExtras { once, ..default() },
             )
         };
         match played {
@@ -287,6 +291,7 @@ mod tests {
                 kit_sound,
                 cast_hold,
                 at,
+                ..
             } => loops.rang(entity, (spell_id, kit_sound), cast_hold, at),
             SpellKitSound::Replay {
                 entity,
@@ -305,6 +310,7 @@ mod tests {
             entity: Entity::PLACEHOLDER,
             spell_id,
             kit_sound,
+            once: false,
             cast_hold,
             at,
         }

@@ -78,6 +78,9 @@ pub(crate) enum SpellKitSound {
         entity: Entity,
         spell_id: u32,
         kit_sound: u32,
+        /// The kit played as kind 0 or 1, a cast's or an impact's, which clears the loop bit
+        /// (`0x60eeb2`): a bare one-shot (`0x60f4bc`) whatever the row's flag, no hold's.
+        once: bool,
         /// Rung by a cast's hold, a precast's or a channel's kit, which a replacing hold stops
         /// ([`Self::StopHold`] with no spell).
         cast_hold: bool,
@@ -293,8 +296,6 @@ pub(crate) struct MissileSpawn {
     /// The missiles at the GO's point, one per list that took the location arm, arriving as
     /// [`super::CastEventKind::GroundImpact`].
     pub(crate) grounds: Vec<GroundShot>,
-    /// The caster's ranged fallback visual, carried to arrival when the caster may be gone.
-    pub(crate) weapon_visual: Option<u32>,
     /// `SpellVisual` field 10: the sound the projectile loops in flight (`CMissile+0x40`).
     pub(crate) missile_sound: Option<u32>,
     /// Launch at the cast animation's release event (`0x5ffbd0` → `0x60c940`), not at GO; the
@@ -663,6 +664,7 @@ fn play_kit(
             entity,
             spell_id,
             kit_sound,
+            once: play.stage == FxStage::OneShot,
             cast_hold: false,
             at: out.at,
         });
@@ -702,55 +704,61 @@ fn play_kit(
     }
 }
 
-/// One spell landing on one unit.
-#[derive(Clone, Copy)]
-struct ImpactPlay {
+/// An instant spell landing on one unit (`0x6e8bf0`): the impact kit of the GO's merged row
+/// (stage 1), then for a harmful spell the severity-0 wound flinch. A row or a kit that is not there
+/// returns ahead of both (`0x6e8c02`, `0x6e8c32`), so Charge flinches nobody. No state kit plays
+/// here: an aura's is its slot's to play.
+fn play_instant_impact(
+    entity: Entity,
     spell_id: u32,
-    /// The caster's ranged fallback, resolved before the caster can vanish.
-    weapon_visual: Option<u32>,
-    /// Lay the victim's severity-0 wound flinch beside the kit.
-    flinch: bool,
+    stages: &VisualStages,
+    harmful: bool,
     seq: u64,
+    visuals: &SpellVisualCatalog,
+    out: &mut KitOut,
+) {
+    let Some(kit) = visuals.kit(stages.impact).filter(|_| stages.impact != 0) else {
+        return;
+    };
+    play_kit(entity, spell_id, kit, KitPlay::DISCRETE, seq, visuals, out);
+    if harmful {
+        out.wounds.write(WoundAnim { entity });
+    }
 }
 
-/// The unit-impact hand-off (`0x61dc50`): the impact kit (stage 1), then the state kit's anim and
-/// sound, its models owned by [`arm_aura_state_fx`]. The stage-2 gate `0x61dc20` is not built: its
-/// content is untraced. The flinch comes after the kit for a harmful instant hit (`0x6e8bf0`),
-/// before it for every missile target.
-fn play_impact(
+/// A missile landing on one unit (`0x61dc50`, and `0x61da1b` per unit of a list): the wound
+/// flinch first for a hit arrival (`wound`), then the impact kit (stage 1), then for a living
+/// target that holds the spell's aura (`holds_aura`, `0x61dc20`) the state kit's anim and sound,
+/// its models owned by [`arm_aura_state_fx`]. Both kits are the spell's own row's (`0x6ec1e0` at
+/// `0x61e240`), never the ranged weapon's: Auto Shot, with no row, plays none.
+#[allow(clippy::too_many_arguments)]
+fn play_arrival(
     entity: Entity,
-    impact: ImpactPlay,
+    spell_id: u32,
+    wound: bool,
+    holds_aura: bool,
+    seq: u64,
     spells: &crate::ui_action::Spells,
     visuals: &SpellVisualCatalog,
     out: &mut KitOut,
 ) {
-    let ImpactPlay {
-        spell_id,
-        weapon_visual,
-        flinch,
-        seq,
-    } = impact;
-    if flinch {
+    if wound {
         out.wounds.write(WoundAnim { entity });
     }
-    for (stage, play) in [
-        (
-            (|s: &VisualStages| s.impact) as fn(&VisualStages) -> u32,
-            KitPlay::DISCRETE,
-        ),
-        (
-            |s: &VisualStages| s.state,
-            KitPlay {
-                effects: false,
-                stage_2: true,
-                stage: FxStage::State,
-                ..KitPlay::DISCRETE
-            },
-        ),
-    ] {
-        if let Some(kit) = resolve_kit(spells, visuals, spell_id, stage, || weapon_visual) {
-            play_kit(entity, spell_id, &kit, play, seq, visuals, out);
-        }
+    if let Some(kit) = resolve_kit(spells, visuals, spell_id, |s| s.impact, || None) {
+        play_kit(entity, spell_id, &kit, KitPlay::DISCRETE, seq, visuals, out);
+    }
+    if !holds_aura {
+        return;
+    }
+    if let Some(kit) = resolve_kit(spells, visuals, spell_id, |s| s.state, || None) {
+        let play = KitPlay {
+            effects: false,
+            stage_2: true,
+            stage: FxStage::State,
+            ..KitPlay::DISCRETE
+        };
+        play_kit(entity, spell_id, &kit, play, seq, visuals, out);
     }
 }
 
@@ -825,7 +833,7 @@ fn launcher_shots(go: &SpellGoTargets, flags: u32, dead: impl Fn(Entity) -> bool
 /// - Go: the hold drops, its spell's and the running auto-repeat spell's, and the cast kit plays;
 ///   the GO's targets play their impacts inline when `Spell.dbc` Speed is 0 (`0x6e8bf0`), else
 ///   fly a [`MissileSpawn`] (`0x6e8a50`).
-/// - Impact: a missile arrived on this unit ([`play_impact`]).
+/// - Impact: a missile arrived on this unit ([`play_arrival`]).
 /// - Fail, and the auto-repeat stop's reap (`0x614150(spell, 0)` at `0x6ea139`): that spell's hold
 ///   drops silently, with its own loop and models.
 /// - Channel: `UNIT_CHANNEL_SPELL` polled per frame (`0x612a30`); observers have no packet. A set
@@ -972,6 +980,7 @@ pub(super) fn route_cast_visuals(
                             entity: ev.entity,
                             spell_id: ev.spell_id,
                             kit_sound,
+                            once: false,
                             cast_hold: true,
                             at: ev.at,
                         });
@@ -1076,19 +1085,17 @@ pub(super) fn route_cast_visuals(
                     );
                 }
             }
-            CastEventKind::Impact {
-                weapon_visual,
-                wound,
-            } => {
+            CastEventKind::Impact { wound } => {
                 // A hit arrival flinches every living target, no hostility test (`0x61dc74`).
-                play_impact(
+                let holds_aura = units.get(ev.entity).is_ok_and(|(_, store)| {
+                    !store.0.unit_is_dead() && store.0.unit_aura_ids().any(|id| id == ev.spell_id)
+                });
+                play_arrival(
                     ev.entity,
-                    ImpactPlay {
-                        spell_id: ev.spell_id,
-                        weapon_visual,
-                        flinch: wound,
-                        seq: ev.seq,
-                    },
+                    ev.spell_id,
+                    wound,
+                    holds_aura,
+                    ev.seq,
                     spells,
                     &visuals.0,
                     &mut out,
@@ -1160,18 +1167,18 @@ pub(super) fn route_cast_visuals(
             }
         }
         if display.speed <= 0.0 {
+            let Some(stages) = stages else {
+                continue;
+            };
             // Each hit flinches after its impact kit iff the spell is harmful (`0x6e8c7b`).
-            let flinch = display.is_harmful();
+            let harmful = display.is_harmful();
             for &target in &go.hits {
-                play_impact(
+                play_instant_impact(
                     target,
-                    ImpactPlay {
-                        spell_id: go.spell_id,
-                        weapon_visual: wv,
-                        flinch,
-                        seq: go.seq,
-                    },
-                    spells,
+                    go.spell_id,
+                    &stages,
+                    harmful,
+                    go.seq,
                     &visuals.0,
                     &mut out,
                 );
@@ -1217,7 +1224,6 @@ pub(super) fn route_cast_visuals(
                     speed: display.speed,
                     targets: shots.targets,
                     grounds: shots.grounds,
-                    weapon_visual: wv,
                     missile_sound: stages.missile_sound,
                     awaits_release,
                     // `0x60a4ec`, then `0x60a500`.
@@ -1273,6 +1279,7 @@ pub(super) fn route_cast_visuals(
                         entity,
                         spell_id: cur,
                         kit_sound,
+                        once: false,
                         cast_hold: true,
                         at: None,
                     });
@@ -1464,6 +1471,7 @@ pub(crate) fn arm_aura_state_fx(
                     entity,
                     spell_id,
                     kit_sound,
+                    once: false,
                     cast_hold: false,
                     at: aura_at.get(&entity).copied(),
                 });
