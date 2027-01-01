@@ -192,3 +192,20 @@ CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check,prot
 # check-gfx ok (383 s, --features benilla-app/gfx), check ok (242 s), the wgpu-hal bind_cbv warning alone; protocol 548 passed; lowest 17.6 GB, 19.1 GB at the end
 # => --filter applies to every test gate of a run, so a protocol gate beside a filtered app-lib runs nothing: give each its own run (a first try was stopped at once)
 # => with ~20 GB free, the narrowed checks of the touched crates (both branches, with and without gfx) and one filtered benilla-app test build (trimmed Bevy, ~15 GB at its peak with the pagefile) fit one at a time; a stock-Bevy benilla-app test build does not, so gfx-dll-backend's is owed
+
+------------------------------------------------------------------
+2027-01-01 07:05 | lenovo2, Windows | the sync's gates after merging main through 2074600a5 (upstream 347ed3d0c, zone intros and the ghost music), with C: at 20 GB
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --packages benilla-app,benilla-formats --floor-gb 5 --log-dir <scratch>/gates-tb-check
+# check ok, no warning (283 s); lowest 19.4 GB
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates formats --floor-gb 5 --log-dir <scratch>/gates-tb-formats
+WOW_DATA=<wow_1.12/Data> CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates formats --with-wow-data --filter area_sound --floor-gb 5 --log-dir <scratch>/gates-tb-formats-data
+WOW_DATA=<wow_1.12/Data> BENILLA_REQUIRE_DATA=1 target/upstream-sync/dev-fast/deps/benilla_formats-<hash>.exe area_sound    # a skip fails with the data required
+# formats: 574 lib tests and the integration tests passed (80 s); the install test passed reading the data (the ghost row 36, kits 3820 / 3821)
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates app-lib --filter 'sound::' --floor-gb 5 --log-dir <scratch>/gates-tb-app
+# owed after 505 s: C: 17.1 -> 4.9 GB in one 20 s sample as benilla-app's own compile began, pagefile.sys 31.7 -> 45 GB (svchost AppXSvc 14.9 GB committed, 35.9 of the 44.6 GB commit limit in use); still 45 GB 20 min later with no build running
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --packages benilla-app,benilla-formats --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-check    # 7.7 GB free, after deleting trimmed's sync target
+# check-gfx ok (397 s), check ok (232 s), the wgpu-hal bind_cbv warning alone; lowest 6.8 GB: a check (no codegen) did not extend the pagefile
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates formats --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-formats
+# formats: 574 lib tests and the integration tests passed (83 s), the install test from the built binary as above; lowest 6.2 GB, 7.7 GB after deleting both sync targets
+# => on lenovo2 a filtered benilla-app test build (trimmed Bevy) needs about 20 GB free at its start (18.8 GB here fell under the 5 GB floor, 20.1 GB at the last run ended at 5.5 GB), and the ~12 GB pagefile extension it triggers is not released within the run: start it first, before any other build, or owe it; narrowed checks and the small crates' tests still fit afterwards with --sample-secs 5
