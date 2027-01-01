@@ -508,6 +508,16 @@ fn a_channelled_spells_go_keeps_its_kits_while_its_caster_channels() {
 fn a_go_with_no_caster_unit_plays_its_instant_impacts() {
     const BOLT: u32 = 5143;
     let mut app = app();
+    app.insert_resource(SpellVisuals(SpellVisualCatalog::from_tables(
+        HashMap::from([(
+            VISUAL,
+            VisualStages {
+                impact: 301,
+                ..Default::default()
+            },
+        )]),
+        HashMap::from([(301, VisualKit::default())]),
+    )));
     app.insert_resource(crate::ui_action::Spells {
         catalog: SpellCatalog::from_displays(HashMap::from([(
             BOLT,
@@ -540,6 +550,110 @@ fn a_go_with_no_caster_unit_plays_its_instant_impacts() {
         .map(|w| w.entity)
         .collect();
     assert_eq!(wounds, [target]);
+}
+
+/// What a landing spell plays on its target. An instant (`0x6e8bf0`): the impact kit as a bare
+/// one-shot, its state kit never, and the flinch only with an impact kit (`0x6e8c32`). A missile
+/// (`0x61dc50`): the flinch whatever the kits, and the state kit's sound only on a living target
+/// that holds the aura (`0x61dc20`).
+#[test]
+fn a_landing_spell_plays_the_kits_its_leg_plays() {
+    use benilla_protocol::field::{FIELD_UNIT_AURA, FIELD_UNIT_HEALTH};
+    const BOLT: u32 = 5143;
+    const CHARGE: u32 = 100; // no impact kit
+    const IMPACT_SOUND: u32 = 27; // flagged 0x200 in the shipped table
+    const STATE_SOUND: u32 = 28;
+    let stages = |impact| VisualStages {
+        impact,
+        state: 302,
+        ..Default::default()
+    };
+    let kit = |sound| VisualKit {
+        sound: Some(sound),
+        ..Default::default()
+    };
+    let display = |visual| SpellDisplay {
+        visual,
+        targets: 0x80, // harmful
+        ..Default::default()
+    };
+    let mut app = app();
+    app.insert_resource(SpellVisuals(SpellVisualCatalog::from_tables(
+        HashMap::from([(140, stages(301)), (141, stages(0))]),
+        HashMap::from([(301, kit(IMPACT_SOUND)), (302, kit(STATE_SOUND))]),
+    )));
+    app.insert_resource(crate::ui_action::Spells {
+        catalog: SpellCatalog::from_displays(HashMap::from([
+            (BOLT, display(140)),
+            (CHARGE, display(141)),
+        ])),
+        ..crate::ui_action::Spells::empty_for_tests()
+    });
+    let unit = |app: &mut App, health, aura| {
+        app.world_mut()
+            .spawn(crate::net::ObjectStore(
+                benilla_protocol::ObjectFields::from_pairs(&[
+                    (FIELD_UNIT_HEALTH, health),
+                    (FIELD_UNIT_AURA + 5, aura),
+                ]),
+            ))
+            .id()
+    };
+    // Each play's sound and whether it is a bare one-shot, then the flinches.
+    let played = |app: &mut App| {
+        app.update();
+        let sounds: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<SpellKitSound>>()
+            .drain()
+            .filter_map(|ev| match ev {
+                SpellKitSound::Play {
+                    kit_sound, once, ..
+                } => Some((kit_sound, once)),
+                _ => None,
+            })
+            .collect();
+        let wounds = app
+            .world_mut()
+            .resource_mut::<Messages<WoundAnim>>()
+            .drain()
+            .count();
+        (sounds, wounds)
+    };
+    let buffed = unit(&mut app, 10, BOLT);
+    let instant = |app: &mut App, spell_id| {
+        app.world_mut().write_message(SpellGoTargets {
+            caster: None,
+            spell_id,
+            hits: vec![buffed],
+            misses: Vec::new(),
+            source: None,
+            dest: None,
+            target_mask: 0x2,
+            ammo_display_id: None,
+            seq: 1,
+            at: None,
+        });
+        played(app)
+    };
+    assert_eq!(instant(&mut app, BOLT), (vec![(IMPACT_SOUND, true)], 1));
+    assert_eq!(instant(&mut app, CHARGE), (vec![], 0), "no kit, no flinch");
+
+    let bare = unit(&mut app, 10, 0);
+    let dead = unit(&mut app, 0, BOLT);
+    let both = vec![(IMPACT_SOUND, true), (STATE_SOUND, false)];
+    let impact = vec![(IMPACT_SOUND, true)];
+    for (target, spell_id, sounds) in [
+        (buffed, BOLT, both),
+        (bare, BOLT, impact.clone()),
+        (dead, BOLT, impact),
+        (bare, CHARGE, vec![]),
+    ] {
+        let hit = CastEventKind::Impact { wound: true };
+        app.world_mut()
+            .write_message(cast_event(target, spell_id, hit));
+        assert_eq!(played(&mut app), (sounds, 1), "{target} {spell_id}");
+    }
 }
 
 /// A GO's impact kits carry the GO packet's place, not the frame's last cast edge's: a display
@@ -1403,10 +1517,7 @@ fn a_harmful_go_wounds_each_hit_once_and_a_missile_arrival_always() {
     app.world_mut().write_message(cast_event(
         target,
         HELPFUL,
-        CastEventKind::Impact {
-            weapon_visual: None,
-            wound: true,
-        },
+        CastEventKind::Impact { wound: true },
     ));
     app.update();
     assert_eq!(wounds(&mut app), vec![target], "missile arrival");
@@ -2371,7 +2482,7 @@ fn a_shooter_with_no_ranged_weapon_resolves_no_clip_at_all() {
 
 /// A state kit's anim id is a compare, never a play: `0x60edf0`'s one play site
 /// (`0x60f3c5 call 0x5fe2f0`) is skipped for stage 2 (`0x60f387 jne`), the stage both field-4 users
-/// play (the aura watcher and the impact hand-off `0x61dced`), so the id only feeds `0x60f390`'s
+/// play (the aura watcher and a missile's arrival `0x61dced`), so the id only feeds `0x60f390`'s
 /// compare and a base recompute. Charge (22911) plays Knockdown (121) from impact kit 348; state
 /// kit 349's Stun (14) is a recompute, which Knockdown's base-animation lock refuses.
 #[test]
@@ -2438,22 +2549,19 @@ fn a_state_kits_anim_is_a_recompute_and_never_a_second_play() {
     });
     app.add_systems(Update, route_cast_visuals);
 
-    let caster = app.world_mut().spawn_empty().id();
-    let victim = app.world_mut().spawn_empty().id();
+    // The Charge lands as an arrival on the victim it has already stunned.
+    let victim = app
+        .world_mut()
+        .spawn(crate::net::ObjectStore(
+            benilla_protocol::ObjectFields::from_pairs(&[
+                (benilla_protocol::field::FIELD_UNIT_HEALTH, 10),
+                (benilla_protocol::field::FIELD_UNIT_AURA, CHARGE),
+            ]),
+        ))
+        .id();
+    let hit = CastEventKind::Impact { wound: false };
     app.world_mut()
-        .write_message(cast_event(caster, CHARGE, CastEventKind::Go));
-    app.world_mut().write_message(SpellGoTargets {
-        caster: Some(caster),
-        spell_id: CHARGE,
-        hits: vec![victim],
-        misses: Vec::new(),
-        source: None,
-        dest: None,
-        target_mask: 0x2,
-        ammo_display_id: None,
-        seq: 1,
-        at: None,
-    });
+        .write_message(cast_event(victim, CHARGE, hit));
     app.update();
 
     let plays: Vec<(Entity, u16)> = app
@@ -2988,6 +3096,7 @@ fn esc_with_a_cursor_up_leaves_the_running_channels_hold_and_loop() {
                 entity,
                 spell_id,
                 kit_sound: AM_HUM,
+                once: false,
                 cast_hold,
                 at,
             } => loops.rang(entity, (spell_id, AM_HUM), cast_hold, at),
@@ -3036,6 +3145,7 @@ fn a_go_stops_the_running_auto_repeat_spells_hold_and_loop_on_its_caster() {
                     entity,
                     spell_id,
                     kit_sound: AUTO_SHOT_LOOP,
+                    once: false,
                     cast_hold,
                     at,
                 } => loops.rang(entity, (spell_id, AUTO_SHOT_LOOP), cast_hold, at),

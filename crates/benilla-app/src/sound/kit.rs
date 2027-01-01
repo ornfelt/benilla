@@ -367,6 +367,8 @@ pub(super) struct PlayExtras {
     /// every `CreatureSoundData` column-23 kit is named `*Loop*` yet half lack 0x200. The
     /// reference's loop start `0x461d80` is untraced.
     pub(super) force_loop: bool,
+    /// Play once whatever the kit's 0x200 flag: the non-looping opener (`0x458870`, mode 0x1000).
+    pub(super) once: bool,
     /// Skip `NO_DUPLICATES` and [`SAME_KIT_MAX`], the one-shot lane's gates (`0x458f40` →
     /// `0x7a66a0`). The ambient emitter pool ([`super::emitter_pool`]) keeps one entry per kit
     /// (`0x461e60`) and opens through `0x7a5680` → `0x7a54d0`, which never reaches that gate;
@@ -441,6 +443,7 @@ pub(super) fn play_kit_ext(
         variant,
         source,
         force_loop,
+        once,
         dedupe_exempt,
         latch,
         bus,
@@ -533,7 +536,7 @@ pub(super) fn play_kit_ext(
         let freq = math::variation_pitch_freq(draw);
         data = data.playback_rate(freq as f64 / data.sample_rate as f64);
     }
-    let looping = force_loop || flags & sound_kit_flags::LOOPING != 0;
+    let looping = force_loop || !once && flags & sound_kit_flags::LOOPING != 0;
     if looping {
         data = data.loop_region(..);
     }

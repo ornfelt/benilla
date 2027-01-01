@@ -177,9 +177,6 @@ pub(super) struct Missile {
     /// The [`SpellFx`] cache key; `None` flies invisible and still impacts.
     path: Option<String>,
     parts_spawned: bool,
-    /// The caster's ranged-weapon `SpellVisual`, resolved at GO, so a basic shot's impact kit
-    /// resolves even if the caster despawns mid-flight.
-    weapon_visual: Option<u32>,
     /// A hit sticks in its target ([`MissileSpawn::sticks`]).
     sticks: bool,
 }
@@ -308,7 +305,6 @@ impl PendingMissiles {
             speed: 40.0,
             targets: Vec::new(),
             grounds: Vec::new(),
-            weapon_visual: None,
             missile_sound: None,
             awaits_release: true,
             sticks: false,
@@ -551,10 +547,7 @@ fn arrival_handoff(
             dest_tag,
             miss: None,
         } => {
-            let kind = CastEventKind::Impact {
-                weapon_visual: missile.weapon_visual,
-                wound: true,
-            };
+            let kind = CastEventKind::Impact { wound: true };
             out.impacts.write(event(target, kind));
             // It needs an attachment and a model that has it (`0x61dcf5`, `0x61e7da`).
             if let (true, Ok((_, Some(bones), Some(_)))) = (missile.sticks, units.get(target)) {
@@ -609,10 +602,7 @@ fn arrival_handoff(
             match &missile.list {
                 Some(GroundList::Hits(hits)) => {
                     for &unit in hits.iter().filter(|&&u| units.contains(u)) {
-                        let kind = CastEventKind::Impact {
-                            weapon_visual: missile.weapon_visual,
-                            wound: false,
-                        };
+                        let kind = CastEventKind::Impact { wound: false };
                         out.impacts.write(event(unit, kind));
                     }
                 }
@@ -679,7 +669,6 @@ fn launch_go(
             path: go.key.clone(),
             // An invisible flight has no parts to wait on.
             parts_spawned: go.key.is_none(),
-            weapon_visual: go.spawn.weapon_visual,
             sticks: go.spawn.sticks,
         };
         launch_flight(&mut missile, launch, aim, out);
@@ -1124,7 +1113,6 @@ mod tests {
                 reflect: 0,
             }],
             grounds: Vec::new(),
-            weapon_visual: None,
             missile_sound: None,
             awaits_release,
             sticks: false,
@@ -1538,13 +1526,7 @@ mod tests {
                 assert!(words.is_empty(), "a reflected hit reports nothing");
                 assert_eq!(
                     impacts,
-                    [(
-                        caster,
-                        CastEventKind::Impact {
-                            weapon_visual: None,
-                            wound: true,
-                        }
-                    )],
+                    [(caster, CastEventKind::Impact { wound: true })],
                     "the hit arrival at the caster"
                 );
             } else {
@@ -1599,10 +1581,7 @@ mod tests {
             .into_iter()
             .map(|e| (e.entity, e.kind))
             .collect();
-        let impact = CastEventKind::Impact {
-            weapon_visual: None,
-            wound: false,
-        };
+        let impact = CastEventKind::Impact { wound: false };
         let ground = CastEventKind::GroundImpact { pos: at };
         assert_eq!(
             events,

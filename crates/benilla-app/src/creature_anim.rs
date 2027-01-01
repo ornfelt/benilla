@@ -739,12 +739,8 @@ pub(crate) enum CastEventKind {
     Reap,
     /// The spell landed on this unit: impact kit, then state kit. A missile's hit arrival
     /// (`0x61dc50`) plays the wound first (`wound`); a missile at a point plays the kits alone on
-    /// each unit of its hit list (`0x61da2d`). `weapon_visual` is the caster's ranged-weapon
-    /// `SpellVisual` (`0x60d450`), carried from the GO since the caster may despawn.
-    Impact {
-        weapon_visual: Option<u32>,
-        wound: bool,
-    },
+    /// each unit of its hit list (`0x61da2d`).
+    Impact { wound: bool },
     /// A projectile with no live target at arrival (`0x61d870`, a despawned target too): the kit
     /// plays on the caster (`entity`) at `pos` (`0x61d8e7`), `SpellVisual` field 13, stage 3. Sent
     /// here for a missile flown at the GO's point (`MissileSpawn::grounds`).
