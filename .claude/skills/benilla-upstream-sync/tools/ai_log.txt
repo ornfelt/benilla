@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --filter runs only the tests libtest name filters match, --features adds cargo features to every gate, --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, protocol, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --filter runs only the tests libtest name filters match, --features adds cargo features to every gate, --packages narrows check / check-gfx to the named crates, --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
@@ -178,3 +178,17 @@ CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-trimmed> --gates app-lib --featur
 CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates world,check --filter 'interior terrain_stream' --floor-gb 5 --log-dir <scratch>/gates-tb2 --clean
 # world 116 passed, 630 filtered out (302 s); check ok, no warning (262 s); lowest 16.4 GB, 21 GB at the end
 # => on lenovo2 the disk falls with the memory commit, not the target dirs: with AppXSvc's leak the pagefile takes ~14 GB as soon as two lanes compile, so start one compiling lane at a time (a test run or a check beside a finished build is fine); --features runs a feature's own tests (q3_movement) on the same deps
+
+------------------------------------------------------------------
+2027-01-01 05:47 | lenovo2, Windows | the sync's gates after merging main through 153874008 (upstream 76d5e8bdb, the character-select keepalive), with C: at 20.5 GB
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --packages benilla-app,benilla-protocol --floor-gb 5 --log-dir <scratch>/gates-tb-check --clean    # from a copy of the script, the new --packages
+# check ok, no warning (303 s); lowest 19.9 GB: a narrowed check costs ~0.6 GB
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates protocol --floor-gb 5 --log-dir <scratch>/gates-tb-proto    # the new protocol gate, no filter
+# 548 passed, 0 failed (60 s)
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates app-lib --filter 'net::io' --floor-gb 5 --log-dir <scratch>/gates-tb-app --clean
+# 48 passed, 0 failed, 7890 filtered out (586 s); lowest 5.5 GB from 20.1, 19.1 GB after the delete
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check,protocol --packages benilla-app,benilla-protocol --floor-gb 5 --log-dir <scratch>/gates-gfx --clean
+# check-gfx ok (383 s, --features benilla-app/gfx), check ok (242 s), the wgpu-hal bind_cbv warning alone; protocol 548 passed; lowest 17.6 GB, 19.1 GB at the end
+# => --filter applies to every test gate of a run, so a protocol gate beside a filtered app-lib runs nothing: give each its own run (a first try was stopped at once)
+# => with ~20 GB free, the narrowed checks of the touched crates (both branches, with and without gfx) and one filtered benilla-app test build (trimmed Bevy, ~15 GB at its peak with the pagefile) fit one at a time; a stock-Bevy benilla-app test build does not, so gfx-dll-backend's is owed
