@@ -209,3 +209,18 @@ CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --pa
 CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates formats --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-formats
 # formats: 574 lib tests and the integration tests passed (83 s), the install test from the built binary as above; lowest 6.2 GB, 7.7 GB after deleting both sync targets
 # => on lenovo2 a filtered benilla-app test build (trimmed Bevy) needs about 20 GB free at its start (18.8 GB here fell under the 5 GB floor, 20.1 GB at the last run ended at 5.5 GB), and the ~12 GB pagefile extension it triggers is not released within the run: start it first, before any other build, or owe it; narrowed checks and the small crates' tests still fit afterwards with --sample-secs 5
+
+------------------------------------------------------------------
+2027-01-01 16:45 | lenovo2, Windows | finishing run 830: the gates of gfx-dll-backend's staged merge of main through 35064fb07 (upstream 1cf203ee7 building silence, 74245ee78 the logout's late sends), with C: at 18.5 GB and run 830's target/upstream-sync (5.9 GB) reused
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --packages benilla-app,benilla-formats,benilla-world --floor-gb 5 --sample-secs 10 --log-dir <scratch>/gates-gfx-check
+# check-gfx ok (255 s), check ok (223 s), the wgpu-hal bind_cbv warning alone; C: 18.4 -> 6.1 GB in one 10 s sample of check-gfx (pagefile.sys 31.5 -> 45 GB), lowest 6.0 GB
+rm -rf target/upstream-sync/debug    # the checks done, 1.1 GB back for the tests
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates formats --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-formats
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates world --filter 'interior terrain_stream wmo_portal world_point' --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-world
+WOW_DATA=<wow_1.12/Data> BENILLA_REQUIRE_DATA=1 target/upstream-sync/dev-fast/deps/benilla_formats-<hash>.exe wmo_area locale_routing area_sound
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates app-lib --filter 'sound:: net:: glue_session ui_script::glue_mgr' --floor-gb 5 --sample-secs 5 --log-dir <scratch>/gates-gfx-app
+# formats 575 lib tests and the integration tests passed (15 s); world 164 passed, 6 ignored (5 s); the data tests 4 passed; app-lib 906 passed, 1 ignored (20 s): run 830 had built every dev-fast test binary from the staged tree, so nothing compiled; lowest 7.1 GB
+bash scripts/genmap.sh --check; python scripts/gen-message-catalog.py --check; python scripts/pass-span-lint.py; cargo fmt --all -- --check    # in both checkouts
+# deviation-why, message-catalog, pass-span-lint green on both; fmt fails on crates/benilla-gfx/src/title.rs:81 alone, as at #886
+# => a killed run's target/upstream-sync is worth keeping: its finished test builds are fresh to cargo for the same staged tree and run in seconds, where a new stock-Bevy benilla-app test build would not fit after the pagefile grows
