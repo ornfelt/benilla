@@ -11,6 +11,9 @@
 //! open) leaves that deadline armed, so every tick retries with a fresh weighted pick
 //! (`0x460240` writes `[0x836400]` on no failure path): a missing file costs a tick, not the zone.
 //!
+//! An area's intro (`0x461290`) has a slot of its own, `[0xb06dc8]`, tried on every area change
+//! (`0x461260`). No zone row is selected while it plays; its end selects the area's at once.
+//!
 //! Server-pushed music (`SMSG_PLAY_MUSIC`, `0x460520`) has a slot of its own, `[0xb06cd0]`: it
 //! fades the zone track out and holds zone music until it ends, when the next zone track is
 //! scheduled 32.665 s on (`0x460100(30000, 60000)`). Both Lua music verbs fade it first.
@@ -79,6 +82,13 @@ fn forced_bed(kits: &SoundKits, ghost: bool, submerged: bool) -> Option<u32> {
 /// The outgoing music fade, the only fade on the music slot: `0x4602e0` →
 /// `0x7a5a10(0x40800000 = 4.0f)`.
 const MUSIC_FADE_OUT_MS: u64 = 4000;
+
+/// A playing intro's fade when another replaces it (`0x461370` → `0x7a5a10(3.0f)`).
+const INTRO_FADE_MS: u64 = 3000;
+
+/// How long after a ghost change the music starts again: `[0x836400] = tick + 0xbb8`
+/// (`0x460441`).
+const GHOST_MUSIC_SECS: f64 = 3.0;
 
 /// A server track's fades, of the track before it and of the zone track it displaces
 /// (`0x46055e`, `0x460578`), and its own under `PlayMusic`/`StopMusic` (`0x46045d`): 3.0 s.
@@ -154,9 +164,17 @@ fn fade_in_gain(fade: &mut Option<FadeIn>, now: f64) -> f32 {
 
 /// Scheduler state and the held stream handles; non-Send, as the handles are not `Sync`.
 pub(super) struct ZoneAudio {
-    /// The `ZoneMusic` row currently scheduled (0 = none).
+    /// The selected `ZoneMusic` row, `[0xb06cc0]` (0 = none): the area's, or none while an intro
+    /// plays.
     zone_music: u32,
-    /// The music slot: a zone track, an intro, or a server-pushed event track.
+    /// The area's own row, `[0xb06dcc]`, which the end of an intro selects.
+    area_music: u32,
+    /// The row named `GhostMusic (DONOTRENAME)`, `[0xb06c6c]` (0 = none).
+    ghost_row: u32,
+    /// The player is a ghost, `[0x835a48]`; kept across a load, as the reference's global is.
+    ghost: bool,
+    /// The zone track, `[0xb06cc4]`, and the row it was opened for, `[0xb06cbc]`.
+    track_row: u32,
     music: Option<StreamingSoundHandle<kira::sound::FromFileError>>,
     music_watch: mixer::StreamWatch,
     /// The SoundEntries kit on the music slot (0 = none).
@@ -164,9 +182,12 @@ pub(super) struct ZoneAudio {
     music_kit_vol: f32,
     /// The file the music slot's stream opened, for the duplicate check ([`duplicate_refused`]).
     music_path: String,
-    /// The music slot holds a zone intro, the reference's `[0xb06dc8]`, which refuses a server
-    /// track (`0x460523` → `0x4614a0`). Here the intro shares the zone track's slot.
-    music_intro: bool,
+    /// The zone intro, `[0xb06dc8]`, a slot of its own beside the zone track's, and its volume and
+    /// priority (`[0x8364b0]`).
+    intro: Option<StreamingSoundHandle<kira::sound::FromFileError>>,
+    intro_kit_vol: f32,
+    intro_priority: u32,
+    intro_watch: mixer::StreamWatch,
     /// The server's track, `[0xb06cd0]` (`0x460570`), and its kit and volume.
     server_music: Option<StreamingSoundHandle<kira::sound::FromFileError>>,
     server_music_kit: u32,
@@ -212,12 +233,19 @@ impl Default for ZoneAudio {
     fn default() -> Self {
         Self {
             zone_music: 0,
+            area_music: 0,
+            ghost_row: 0,
+            ghost: false,
+            track_row: 0,
             music: None,
             music_watch: mixer::StreamWatch::new("zone music"),
             music_kit: 0,
             music_kit_vol: 1.0,
             music_path: String::new(),
-            music_intro: false,
+            intro: None,
+            intro_kit_vol: 1.0,
+            intro_priority: 0,
+            intro_watch: mixer::StreamWatch::new("zone intro"),
             server_music: None,
             server_music_kit: 0,
             server_music_kit_vol: 1.0,
@@ -247,6 +275,35 @@ impl ZoneAudio {
     /// not the handle, so it stays true across the loop's restart gap.
     fn lua_slot_live(&self) -> bool {
         self.lua_music_path.is_some()
+    }
+
+    /// The row the zone track plays (`0x4602c0`): the ghost row while the player is a ghost.
+    fn current_row(&self) -> u32 {
+        if self.ghost {
+            self.ghost_row
+        } else {
+            self.zone_music
+        }
+    }
+
+    /// A Lua or a server track plays, which a selection and a ghost change leave alone
+    /// (`0x46031e`, `0x460327`; `0x460427`, `0x460430`).
+    fn zone_track_held(&self) -> bool {
+        self.lua_slot_live() || self.server_music_kit != 0
+    }
+
+    fn intro_live(&self) -> bool {
+        self.intro
+            .as_ref()
+            .is_some_and(|h| h.state() != kira::sound::PlaybackState::Stopped)
+    }
+
+    /// Cut the intro, `Sound::Stop` with no fade (`0x7a5700`).
+    fn cut_intro(&mut self) {
+        if let Some(mut h) = self.intro.take() {
+            h.stop(mixer::fade(0));
+        }
+        self.intro_watch.reset();
     }
 }
 
@@ -304,6 +361,7 @@ fn zone_audio(
     let now = time.elapsed_secs_f64();
     let phase = phase(&clock);
     let zone = &mut *zone;
+    zone.ghost_row = areas.0.ghost_music();
 
     // The cinematic's music stop: a cut, then a resume at +3.000 s; ambience is untouched.
     // Ahead of the cover's hold arm, which returns, so the edge is not deferred to the reveal.
@@ -314,6 +372,12 @@ fn zone_audio(
     if config.world_hold {
         stop_world_soundscape(zone, "loading cover");
         return;
+    }
+
+    // ---- a ghost change (`0x5dea3f` → `0x458680`) ----
+    let store = self_store.single().ok();
+    if let Some(store) = store {
+        set_ghost(zone, store.0.player_is_ghost(), now);
     }
 
     // ---- area or interior change (the WMO row overrides the terrain chain where nonzero) ----
@@ -336,26 +400,21 @@ fn zone_audio(
             }
         }
 
-        if music_row != zone.zone_music && !record_zone_music_only(zone, music_row) {
-            zone.zone_music = music_row;
-            // The fade finishes on the audio thread after the handle drops.
-            if let Some(mut h) = zone.music.take() {
-                h.stop(mixer::fade(MUSIC_FADE_OUT_MS));
-            }
-            zone.music_intro = false;
-            let kit = zone_music_row(&areas.0, music_row).map(|m| m.sounds[phase]);
-            begin_zone_music(zone, intro, kit, now, |zone, kit| {
-                start_music_stream(zone, &mut out, &mut kits, &assets, &config, kit)
-            });
-        }
+        let music_row = playable_row(&areas.0, music_row);
+        set_area_music(
+            zone,
+            music_row,
+            intro,
+            config.music_suppressed,
+            now,
+            |zone, kit| open_music_kit(zone, &mut out, &mut kits, &assets, &config, kit),
+        );
     }
 
     // ---- ambience: the reference's selector (`0x460bd0`) ranks ghost > submerged > weather >
     // interior/zone day/night; a ghost's swap is the 5.0 s crossfade (`0x458680` → `0x460c20`) ----
     reap_stopped_bed(zone);
-    let ghost = self_store
-        .single()
-        .is_ok_and(|store| store.0.player_is_ghost());
+    let ghost = store.is_some_and(|store| store.0.player_is_ghost());
     let desired = if let Some(bed) = forced_bed(&kits, ghost, world.submersion().is_water()) {
         bed
     } else if weather.0 != 0 && world.area_interior().is_none() {
@@ -389,6 +448,7 @@ fn zone_audio(
     land_ambience(zone, &mut out, &config, now);
 
     // ---- music transport ----
+    end_intro(zone, now);
     // A server track holds the zone pump while it plays (`0x46005d`); when it ends it is
     // destroyed and the zone track scheduled (`0x460074`-`0x460096`).
     let server_live = zone
@@ -404,17 +464,16 @@ fn zone_audio(
     if let Some(h) = zone.music.as_ref().filter(|_| !server_holds) {
         if h.state() == kira::sound::PlaybackState::Stopped {
             zone.music = None;
-            zone.music_intro = false;
-            let zm = zone.zone_music;
+            let ended = std::mem::take(&mut zone.track_row);
             zone.next_track_at =
-                next_track_time(&areas.0, zm, phase, now, config.zone_music_no_delay);
+                next_track_time(&areas.0, ended, phase, now, config.zone_music_no_delay);
         }
     }
     // The deadline passed: start the next track. Under a live Lua slot the reference's pump bails
     // before reading the deadline (`0x460057`); here the start is refused at the slot and the
     // deadline stays armed until the verb rewrites it, the same outcome.
     if !server_holds && zone.next_track_at.is_some_and(|t| now >= t) && zone.music.is_none() {
-        let kit = zone_music_row(&areas.0, zone.zone_music).map(|m| m.sounds[phase]);
+        let kit = zone_music_row(&areas.0, zone.current_row()).map(|m| m.sounds[phase]);
         pump_zone_music(zone, kit, |zone, kit| {
             start_music_stream(zone, &mut out, &mut kits, &assets, &config, kit)
         });
@@ -427,6 +486,12 @@ fn zone_audio(
             mixer::glide(),
         );
     }
+    if let Some(h) = &mut zone.intro {
+        h.set_volume(
+            mixer::amp_to_db(config.category_amp(SoundCategory::Music) * zone.intro_kit_vol),
+            mixer::glide(),
+        );
+    }
     if let Some(h) = &mut zone.server_music {
         h.set_volume(
             mixer::amp_to_db(config.category_amp(SoundCategory::Music) * zone.server_music_kit_vol),
@@ -436,6 +501,9 @@ fn zone_audio(
     // A track fading out on a dropped handle is not watched.
     if let Some(h) = &zone.music {
         zone.music_watch.feed(h, f64::from(real.delta_secs()));
+    }
+    if let Some(h) = &zone.intro {
+        zone.intro_watch.feed(h, f64::from(real.delta_secs()));
     }
     // The incoming leg of the ambience crossfade.
     let ambience_gain = fade_in_gain(&mut zone.ambience_fade_in, now);
@@ -484,6 +552,11 @@ fn apply_music_suppression(zone: &mut ZoneAudio, suppressed: bool, now: f64) {
         return;
     }
     if suppressed {
+        // The intro hands the area's row back before it is destroyed (`0x461480`).
+        if zone.intro.is_some() {
+            select_zone_music(zone, zone.area_music, now);
+            zone.cut_intro();
+        }
         if let Some(mut h) = zone.music.take() {
             h.stop(mixer::fade(0));
             info!("zone music: cut for a cinematic");
@@ -528,36 +601,115 @@ fn next_track_time(
     })
 }
 
-/// A zone-music change's start: the intro if off cooldown, else the zone track now, on a change
-/// and on world entry alike (the −1 that `0x4602e0` and `0x45ffc0` arm); the silence interval is
-/// same-zone spacing only. `kit` is the row's kit for the phase, `None` with no row. A start that
-/// plays nothing leaves the pump armed for the next frame (`0x460240` returns without writing
-/// `[0x836400]`), which is also how a phase with no kit waits for the other one.
-fn begin_zone_music(
+/// The row an area names, 0 when it has neither a day nor a night kit (`0x4602f8`, `0x4602ff`).
+fn playable_row(cat: &AreaSoundCatalog, row: u32) -> u32 {
+    cat.zone_music(row)
+        .filter(|m| m.sounds != [0, 0])
+        .map_or(0, |m| m.id)
+}
+
+/// The area change, `0x461260`: record the area's row, try its intro, and select the row only
+/// when no intro plays. It runs on every area change, whatever row plays.
+fn set_area_music(
+    zone: &mut ZoneAudio,
+    music_row: u32,
+    intro: Option<&benilla_formats::ZoneIntroEntry>,
+    paused: bool,
+    now: f64,
+    open: impl FnMut(&mut ZoneAudio, u32) -> Option<OpenedMusic>,
+) {
+    zone.area_music = music_row;
+    let intro_plays = play_zone_intro(zone, intro, paused, now, open);
+    select_zone_music(zone, if intro_plays { 0 } else { music_row }, now);
+}
+
+/// Select the zone's music row, `0x4602e0`. Under a Lua or a server track it is only recorded; a
+/// zone track of the current row plays on (`0x46033c`); any other fades out over 4.0 s and the
+/// next start is due at once (`0x460346`). With no track playing that start is due too, so an
+/// area change ends a silence.
+fn select_zone_music(zone: &mut ZoneAudio, row: u32, now: f64) {
+    zone.zone_music = row;
+    if zone.zone_track_held() {
+        return;
+    }
+    let current = zone.current_row();
+    if zone.music.is_some() && current != 0 && zone.track_row == current {
+        return;
+    }
+    zone.next_track_at = Some(now);
+    // The fade finishes on the audio thread after the handle drops.
+    if let Some(mut h) = zone.music.take() {
+        h.stop(mixer::fade(MUSIC_FADE_OUT_MS));
+    }
+}
+
+/// Try an area's intro, `0x461290`; whether an intro plays afterwards. Paused music or no intro
+/// leaves the playing one (`0x461417`), a ghost hears none and loses the one playing
+/// (`0x461310`), and a row inside its minimum delay leaves it too (`0x461440`). A playing intro
+/// of a higher priority stays (`0x461359`); another fades out.
+fn play_zone_intro(
     zone: &mut ZoneAudio,
     intro: Option<&benilla_formats::ZoneIntroEntry>,
-    kit: Option<u32>,
+    paused: bool,
     now: f64,
-    mut start: impl FnMut(&mut ZoneAudio, u32) -> bool,
-) {
-    zone.next_track_at = None;
-    if let Some(intro) = intro {
-        let ok_at = zone
-            .intro_last
-            .get(&intro.id)
-            .map(|t| t + intro.min_delay_minutes as f64 * 60.0);
-        if ok_at.is_none_or(|t| now >= t) && intro.sound_id != 0 && start(zone, intro.sound_id) {
-            zone.intro_last.insert(intro.id, now);
-            zone.music_intro = true;
-            return;
-        }
-    }
-    let Some(kit) = kit else {
-        return;
+    mut open: impl FnMut(&mut ZoneAudio, u32) -> Option<OpenedMusic>,
+) -> bool {
+    let Some(intro) = intro.filter(|i| i.sound_id != 0 && !paused) else {
+        return zone.intro_live();
     };
-    if kit == 0 || !start(zone, kit) {
-        zone.next_track_at = Some(now);
+    if zone.ghost {
+        zone.cut_intro();
+        return false;
     }
+    let delay = f64::from(intro.min_delay_minutes) * 60.0;
+    if zone
+        .intro_last
+        .get(&intro.id)
+        .is_some_and(|t| now < t + delay)
+    {
+        return zone.intro_live();
+    }
+    if zone.intro_live() && intro.priority < zone.intro_priority {
+        return true;
+    }
+    if let Some(mut h) = zone.intro.take() {
+        h.stop(mixer::fade(INTRO_FADE_MS));
+    }
+    zone.intro_watch.reset();
+    let Some(opened) = open(zone, intro.sound_id) else {
+        return false;
+    };
+    zone.intro = Some(opened.handle);
+    zone.intro_kit_vol = opened.kit_vol;
+    zone.intro_priority = intro.priority;
+    zone.intro_last.insert(intro.id, now);
+    true
+}
+
+/// The end of an intro, `0x461170`: the area's row is selected, with no silence first.
+fn end_intro(zone: &mut ZoneAudio, now: f64) {
+    if zone.intro.is_some() && !zone.intro_live() {
+        zone.intro = None;
+        zone.intro_watch.reset();
+        select_zone_music(zone, zone.area_music, now);
+    }
+}
+
+/// A ghost change, `0x458680` → `0x460420`: the zone track is cut and the next start is 3 s away,
+/// unless a Lua or a server track plays.
+fn set_ghost(zone: &mut ZoneAudio, ghost: bool, now: f64) {
+    if ghost == zone.ghost {
+        return;
+    }
+    zone.ghost = ghost;
+    if zone.zone_track_held() {
+        return;
+    }
+    if let Some(mut h) = zone.music.take() {
+        h.stop(mixer::fade(0));
+    }
+    zone.music_watch.reset();
+    zone.next_track_at = Some(now + GHOST_MUSIC_SECS);
 }
 
 /// The due start: the row's kit for the phase (`None` with no row) with a fresh weighted pick
@@ -573,6 +725,7 @@ fn pump_zone_music(
         Some(0) => {}
         Some(kit) => {
             if start(zone, kit) {
+                zone.track_row = zone.current_row();
                 zone.next_track_at = None;
             }
         }
@@ -585,8 +738,15 @@ fn first_unplayable(zone: &mut ZoneAudio, path: &str) -> bool {
     zone.unplayable.insert(path.to_owned())
 }
 
-/// Open a music kit on the music slot at full volume (`0x460240` → `0x7a5dc0`), replacing what
-/// is there; whether a stream started.
+/// A music stream just opened, and its kit's volume and file.
+struct OpenedMusic {
+    handle: StreamingSoundHandle<FromFileError>,
+    kit_vol: f32,
+    path: String,
+}
+
+/// Open a music kit on the zone track's slot at full volume (`0x460240` → `0x7a5dc0`), replacing
+/// what is there; whether a stream started.
 fn start_music_stream(
     zone: &mut ZoneAudio,
     out: &mut SoundOutput,
@@ -596,8 +756,7 @@ fn start_music_stream(
     kit_id: u32,
 ) -> bool {
     // Nothing opens the slot during a cinematic, whoever asks: the reference's pump dies at its
-    // first instruction (`0x460040`, `[0xb06cc8]`). Refusing here also keeps an intro from being
-    // stamped as played.
+    // first instruction (`0x460040`, `[0xb06cc8]`).
     if config.music_suppressed {
         return false;
     }
@@ -607,23 +766,22 @@ fn start_music_stream(
     if zone.lua_slot_live() {
         return false;
     }
-    let Some((h, kit_vol, path)) = open_music_kit(zone, out, kits, assets, config, kit_id) else {
+    let Some(opened) = open_music_kit(zone, out, kits, assets, config, kit_id) else {
         return false;
     };
     // One stream per slot: a dropped kira handle keeps playing, so the old one fades.
-    if let Some(mut outgoing) = zone.music.replace(h) {
+    if let Some(mut outgoing) = zone.music.replace(opened.handle) {
         outgoing.stop(mixer::fade(MUSIC_FADE_OUT_MS));
     }
-    zone.music_path = path;
+    zone.music_path = opened.path;
     zone.music_kit = kit_id;
-    zone.music_kit_vol = kit_vol;
-    zone.music_intro = false;
+    zone.music_kit_vol = opened.kit_vol;
     true
 }
 
 /// Open a music kit's stream at its volume under the Music slider: the kit's next file
-/// (`0x45bb70`), a loose-flagged open (`0x7a8860`) and the play; the handle and the kit's volume,
-/// or `None` when nothing started, a bad file reported once.
+/// (`0x45bb70`), a loose-flagged open (`0x7a8860`) and the play;
+/// `None` when nothing started, a bad file reported once.
 fn open_music_kit(
     zone: &mut ZoneAudio,
     out: &mut SoundOutput,
@@ -631,11 +789,15 @@ fn open_music_kit(
     assets: &WorldAssets,
     config: &SoundConfig,
     kit_id: u32,
-) -> Option<(StreamingSoundHandle<FromFileError>, f32, String)> {
+) -> Option<OpenedMusic> {
     out.mixer.as_ref()?;
     let (path, kit_vol) = kits.pick_stream(kit_id)?;
-    let h = open_music_file(zone, out, assets, config, &path, kit_vol)?;
-    Some((h, kit_vol, path))
+    let handle = open_music_file(zone, out, assets, config, &path, kit_vol)?;
+    Some(OpenedMusic {
+        handle,
+        kit_vol,
+        path,
+    })
 }
 
 /// Open one music file at `kit_vol` under the Music slider: a loose-flagged open (`0x7a8860`) and
@@ -1034,18 +1196,6 @@ fn lua_music(
     })
 }
 
-/// Whether an area change only records its music row (`0x460306`), leaving the zone slot and the
-/// schedule alone: a Lua or a server track plays (`0x46031e`, `0x460327`). The intro, which the
-/// reference plays on a slot of its own (`0x461260`), is not tried, as here it shares the zone
-/// track's.
-fn record_zone_music_only(zone: &mut ZoneAudio, music_row: u32) -> bool {
-    let held = zone.lua_slot_live() || zone.server_music_kit != 0;
-    if held {
-        zone.zone_music = music_row;
-    }
-    held
-}
-
 /// The zone pump's server leg, `live` the server slot's state (`None` empty): a live track holds
 /// zone music (`0x46006e`); one that ended schedules the zone track [`server_music_return_secs`]
 /// on and holds this frame too (`0x46009c`).
@@ -1064,7 +1214,7 @@ fn server_track_holds(zone: &mut ZoneAudio, live: Option<bool>, now: f64) -> boo
 /// (`0x460523`), a Lua track plays (`0x46052c`), or music is paused (`0x460535`), here a
 /// cinematic or `EnableMusic` off.
 fn server_push_refused(zone: &ZoneAudio, config: &SoundConfig) -> bool {
-    zone.music_intro || zone.lua_slot_live() || config.music_suppressed || !config.music_enabled
+    zone.intro.is_some() || zone.lua_slot_live() || config.music_suppressed || !config.music_enabled
 }
 
 /// The open's duplicate check (`0x7a66c4`-`0x7a6706`), which `0x45ce60` asks for with the row's
@@ -1211,7 +1361,10 @@ fn leave_world(mut zone: NonSendMut<ZoneAudio>) {
 fn stop_world_soundscape(zone: &mut ZoneAudio, reason: &str) {
     // Fast enough to read as a cut, long enough not to pop.
     const WORLD_TEARDOWN_FADE_MS: u64 = 250;
-    let had = zone.music.is_some() || zone.ambience.is_some() || zone.server_music.is_some();
+    let had = zone.music.is_some()
+        || zone.intro.is_some()
+        || zone.ambience.is_some()
+        || zone.server_music.is_some();
     if let Some(mut h) = zone.music.take() {
         h.stop(mixer::fade(WORLD_TEARDOWN_FADE_MS));
     }
@@ -1220,7 +1373,13 @@ fn stop_world_soundscape(zone: &mut ZoneAudio, reason: &str) {
         h.stop(mixer::fade(WORLD_TEARDOWN_FADE_MS));
     }
     zone.server_music_kit = 0;
-    zone.music_intro = false;
+    // The intro and the area's row go with it (`0x461240`).
+    if let Some(mut h) = zone.intro.take() {
+        h.stop(mixer::fade(WORLD_TEARDOWN_FADE_MS));
+    }
+    zone.intro_watch.reset();
+    zone.area_music = 0;
+    zone.track_row = 0;
     // The next track starts at position 0, behind this one's baseline.
     zone.music_watch.reset();
     if let Some(mut h) = zone.ambience.take() {
@@ -1251,6 +1410,7 @@ fn stop_world_soundscape(zone: &mut ZoneAudio, reason: &str) {
 fn report_stream_voices(zone: NonSend<ZoneAudio>, mut out: NonSendMut<super::SoundOutput>) {
     let live = |s: kira::sound::PlaybackState| s != kira::sound::PlaybackState::Stopped;
     out.zone_streams = usize::from(zone.music.as_ref().is_some_and(|h| live(h.state())))
+        + usize::from(zone.intro_live())
         + usize::from(zone.server_music.as_ref().is_some_and(|h| live(h.state())))
         + usize::from(zone.lua_music.as_ref().is_some_and(|h| live(h.state())))
         + usize::from(zone.ambience.as_ref().is_some_and(|h| live(h.state())));
@@ -1287,12 +1447,12 @@ pub(super) fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_music_suppression, begin_bed_open, begin_zone_music, duplicate_refused,
-        first_unplayable, forced_bed, music_delay_ms, next_track_time, open_bed, poll_bed_open,
-        pump_zone_music, reap_stopped_bed, record_zone_music_only, server_music_return_secs,
-        server_push_refused, server_track_holds, start_bed, stop_world_soundscape,
-        take_lua_music_slot, OpenedBed, ZoneAudio, CINEMATIC_MUSIC_RESUME_SECS,
-        LUA_MUSIC_SCHEDULE_SECS,
+        apply_music_suppression, begin_bed_open, duplicate_refused, end_intro, first_unplayable,
+        forced_bed, music_delay_ms, next_track_time, open_bed, play_zone_intro, poll_bed_open,
+        pump_zone_music, reap_stopped_bed, select_zone_music, server_music_return_secs,
+        server_push_refused, server_track_holds, set_area_music, set_ghost, start_bed,
+        stop_world_soundscape, take_lua_music_slot, OpenedBed, OpenedMusic, ZoneAudio,
+        CINEMATIC_MUSIC_RESUME_SECS, LUA_MUSIC_SCHEDULE_SECS,
     };
     use crate::sound::kit::SoundKits;
     use crate::sound::mixer;
@@ -1366,60 +1526,213 @@ mod tests {
         assert_eq!(kit.tried.len(), n, "nothing retries once a stream opened");
     }
 
-    #[test]
-    fn a_zone_change_whose_start_fails_keeps_the_pump_armed() {
-        let mut zone = ZoneAudio::default();
-        let mut kit = Kit {
-            files: 4,
-            present: vec![],
-            tried: vec![],
-            script: vec![0],
-            rng: 0x1234_5677,
-        };
-        begin_zone_music(&mut zone, None, Some(7), 5.0, |z, k| kit.start(z, k));
-        assert_eq!(kit.tried.len(), 1, "the change starts inline");
-        assert_eq!(zone.next_track_at, Some(5.0), "and arms the retry at once");
+    type Mock = kira::AudioManager<kira::backend::mock::MockBackend>;
 
-        kit.present = vec![0, 1, 2, 3];
-        let mut now = 5.0;
-        while zone.next_track_at.is_some() {
-            pump_zone_music(&mut zone, Some(7), |z, k| kit.start(z, k));
-            now += 1.0 / 60.0;
-            assert!(now < 10.0);
+    fn opened(manager: &mut Mock) -> OpenedMusic {
+        let wav = mixer::tests::pcm16_wav(22_050, 2, 2, 100, |i| i as i16);
+        let data = mixer::stream_from_bytes(wav).expect("a short stream");
+        OpenedMusic {
+            handle: manager.play(data).expect("play"),
+            kit_vol: 1.0,
+            path: "a.mp3".into(),
         }
-        assert_eq!(kit.tried.len(), 2, "the next frame's pick played");
     }
 
-    #[test]
-    fn a_zone_change_that_starts_leaves_nothing_armed() {
-        let mut zone = ZoneAudio {
-            next_track_at: Some(1.0),
+    /// A zone whose track of `row` plays.
+    fn playing(manager: &mut Mock, row: u32) -> ZoneAudio {
+        ZoneAudio {
+            zone_music: row,
+            area_music: row,
+            track_row: row,
+            music: Some(opened(manager).handle),
             ..ZoneAudio::default()
-        };
-        let mut kit = Kit {
-            files: 1,
-            present: vec![0],
-            tried: vec![],
-            script: vec![],
-            rng: 0x1234_5677,
-        };
-        begin_zone_music(&mut zone, None, Some(7), 5.0, |z, k| kit.start(z, k));
-        assert_eq!(zone.next_track_at, None);
-        // No row: no music, nothing to retry.
-        begin_zone_music(&mut zone, None, None, 5.0, |_, _| {
-            panic!("no row starts nothing")
+        }
+    }
+
+    fn intro(id: u32, priority: u32) -> benilla_formats::ZoneIntroEntry {
+        benilla_formats::ZoneIntroEntry {
+            id,
+            sound_id: id * 10,
+            priority,
+            min_delay_minutes: 10,
+        }
+    }
+
+    /// Play the intro slot out to its end.
+    fn finish_intro(manager: &mut Mock, zone: &ZoneAudio) {
+        assert!(mixer::tests::plays_out(
+            manager,
+            zone.intro.as_ref().expect("an intro plays")
+        ));
+    }
+
+    /// Razor Hill: the subzone's own intro over its zone's music row. The intro plays on the
+    /// area change and the zone track gives way to it (`0x461268`, `0x46127c`).
+    #[test]
+    fn an_intro_plays_where_the_music_row_does_not_change() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = playing(&mut m, 7);
+        let mut asked = vec![];
+        set_area_music(&mut zone, 7, Some(&intro(1, 5)), false, 100.0, |_, k| {
+            asked.push(k);
+            Some(opened(&mut m))
         });
+        assert_eq!(asked, [10]);
+        assert!(zone.intro_live());
+        assert!(zone.music.is_none(), "the zone track faded out");
+        assert_eq!((zone.zone_music, zone.area_music), (0, 7));
+    }
+
+    /// The same row with no intro plays on (`0x46033c`); in a silence it starts at once, since
+    /// the selection tests the track first (`0x460336` → `0x460346`).
+    #[test]
+    fn an_area_change_to_the_same_row_keeps_the_track_and_ends_a_silence() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = playing(&mut m, 7);
+        set_area_music(&mut zone, 7, None, false, 100.0, |_, _| None);
+        assert!(zone.music.is_some());
         assert_eq!(zone.next_track_at, None);
+
+        zone.music = None;
+        zone.next_track_at = Some(300.0);
+        set_area_music(&mut zone, 7, None, false, 101.0, |_, _| None);
+        assert_eq!(zone.next_track_at, Some(101.0));
+
+        let mut zone = playing(&mut m, 7);
+        set_area_music(&mut zone, 8, None, false, 102.0, |_, _| None);
+        assert!(zone.music.is_none(), "another row's track fades out");
+        assert_eq!((zone.zone_music, zone.next_track_at), (8, Some(102.0)));
+    }
+
+    /// Stormwind: the city music follows the fanfare at once, with no silence (`0x461170`).
+    #[test]
+    fn the_zone_track_follows_an_intro_at_once() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = ZoneAudio::default();
+        set_area_music(&mut zone, 7, Some(&intro(1, 5)), false, 10.0, |_, _| {
+            Some(opened(&mut m))
+        });
+        pump_zone_music(&mut zone, None, |_, _| panic!("no row under an intro"));
+        end_intro(&mut zone, 20.0);
+        assert!(zone.intro.is_some(), "a playing intro stays");
+
+        finish_intro(&mut m, &zone);
+        end_intro(&mut zone, 30.0);
+        assert!(zone.intro.is_none());
+        assert_eq!((zone.current_row(), zone.next_track_at), (7, Some(30.0)));
+        pump_zone_music(&mut zone, Some(70), |_, k| k == 70);
+        assert_eq!((zone.track_row, zone.next_track_at), (7, None));
+    }
+
+    /// `0x461290`'s refusals: the minimum delay, a playing intro of a higher priority, paused
+    /// music, and a file that does not open, which is not stamped as played.
+    #[test]
+    fn an_intro_is_refused_by_its_delay_its_priority_and_the_pause() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = ZoneAudio::default();
+        let (low, high) = (intro(1, 1), intro(2, 5));
+        assert!(!play_zone_intro(
+            &mut zone,
+            Some(&high),
+            false,
+            0.0,
+            |_, _| None
+        ));
+        assert!(zone.intro_last.is_empty());
+        assert!(!play_zone_intro(
+            &mut zone,
+            Some(&high),
+            true,
+            0.0,
+            |_, _| { panic!("paused") }
+        ));
+
+        assert!(play_zone_intro(
+            &mut zone,
+            Some(&high),
+            false,
+            1.0,
+            |_, _| { Some(opened(&mut m)) }
+        ));
+        assert!(play_zone_intro(
+            &mut zone,
+            Some(&low),
+            false,
+            2.0,
+            |_, _| { panic!("the higher priority stays") }
+        ));
+        assert!(play_zone_intro(&mut zone, None, false, 2.0, |_, _| {
+            panic!("no row")
+        }));
+        finish_intro(&mut m, &zone);
+        assert!(!play_zone_intro(
+            &mut zone,
+            Some(&high),
+            false,
+            600.0,
+            |_, _| { panic!("inside its ten minutes") }
+        ));
+        assert!(play_zone_intro(
+            &mut zone,
+            Some(&low),
+            false,
+            600.0,
+            |_, _| { Some(opened(&mut m)) }
+        ));
+        assert!(
+            play_zone_intro(&mut zone, Some(&high), false, 601.0, |_, _| {
+                Some(opened(&mut m))
+            }),
+            "ten minutes on, and over the lower one"
+        );
+        assert_eq!(zone.intro_priority, 5);
+    }
+
+    /// Releasing the spirit cuts the zone track and starts the ghost row 3 s later (`0x460420`);
+    /// it plays on across areas, and an intro is refused (`0x461310`) until the revival.
+    #[test]
+    fn a_ghost_hears_the_ghost_row_and_no_intro() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = playing(&mut m, 7);
+        zone.ghost_row = 36;
+        set_ghost(&mut zone, false, 50.0);
+        assert!(zone.music.is_some(), "no change, no restart");
+        set_ghost(&mut zone, true, 50.0);
+        assert!(zone.music.is_none());
+        assert_eq!((zone.current_row(), zone.next_track_at), (36, Some(53.0)));
+        pump_zone_music(&mut zone, Some(3820), |_, _| true);
+        zone.music = Some(opened(&mut m).handle);
+
+        set_area_music(&mut zone, 8, Some(&intro(1, 5)), false, 60.0, |_, _| {
+            panic!("a ghost hears no intro")
+        });
+        assert!(zone.music.is_some(), "the ghost track plays on");
+        set_ghost(&mut zone, false, 70.0);
+        assert!(zone.music.is_none());
+        assert_eq!((zone.current_row(), zone.next_track_at), (8, Some(73.0)));
+    }
+
+    /// A pause under an intro selects the area's row before it cuts it (`0x461480`), so the music
+    /// that returns is the area's.
+    #[test]
+    fn a_pause_under_an_intro_hands_back_the_area_row() {
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = ZoneAudio::default();
+        set_area_music(&mut zone, 7, Some(&intro(1, 5)), false, 10.0, |_, _| {
+            Some(opened(&mut m))
+        });
+        apply_music_suppression(&mut zone, true, 11.0);
+        assert!(zone.intro.is_none());
+        assert_eq!((zone.zone_music, zone.next_track_at), (7, None));
+        apply_music_suppression(&mut zone, false, 20.0);
+        assert_eq!(zone.next_track_at, Some(23.0));
     }
 
     /// Everlook: a kit for one phase only. The pump waits for the phase that has one.
     #[test]
     fn a_phase_with_no_kit_stays_armed_until_the_other_phase_has_one() {
         let mut zone = ZoneAudio::default();
-        begin_zone_music(&mut zone, None, Some(0), 3.0, |_, _| {
-            panic!("kit 0 opens nothing")
-        });
-        assert_eq!(zone.next_track_at, Some(3.0));
+        select_zone_music(&mut zone, 7, 3.0);
         for _ in 0..100 {
             pump_zone_music(&mut zone, Some(0), |_, _| panic!("kit 0 opens nothing"));
         }
@@ -1442,29 +1755,6 @@ mod tests {
         };
         pump_zone_music(&mut zone, None, |_, _| panic!("no row starts nothing"));
         assert_eq!(zone.next_track_at, None);
-    }
-
-    /// The intro wins when it plays; one that fails falls through to the zone track.
-    #[test]
-    fn an_intro_that_fails_falls_through_to_the_zone_track() {
-        let intro = benilla_formats::ZoneIntroEntry {
-            id: 1,
-            sound_id: 11,
-            priority: 0,
-            min_delay_minutes: 10,
-        };
-        let mut zone = ZoneAudio::default();
-        let mut asked = vec![];
-        begin_zone_music(&mut zone, Some(&intro), Some(7), 0.0, |_, k| {
-            asked.push(k);
-            k == 7
-        });
-        assert_eq!(asked, [11, 7]);
-        assert_eq!(zone.next_track_at, None);
-        assert!(
-            !zone.intro_last.contains_key(&1),
-            "a failed intro is not stamped"
-        );
     }
 
     #[test]
@@ -1585,7 +1875,7 @@ mod tests {
         let zone = ZoneAudio::default();
         assert!(!server_push_refused(&zone, &config));
         let intro = ZoneAudio {
-            music_intro: true,
+            intro: Some(opened(&mut mixer::tests::mock_manager()).handle),
             ..ZoneAudio::default()
         };
         assert!(server_push_refused(&intro, &config));
@@ -1695,11 +1985,8 @@ mod tests {
             next_track_at: Some(9.0),
             ..ZoneAudio::default()
         };
-        assert!(record_zone_music_only(&mut zone, 2));
+        select_zone_music(&mut zone, 2, 5.0);
         assert_eq!((zone.zone_music, zone.next_track_at), (2, Some(9.0)));
-        let mut free = ZoneAudio::default();
-        assert!(!record_zone_music_only(&mut free, 2));
-        assert_eq!(free.zone_music, 0, "the caller's change runs");
     }
 
     /// `PlayMusic` and `StopMusic` empty the server slot ahead of their own (`0x46046f`).

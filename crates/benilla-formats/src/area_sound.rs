@@ -59,10 +59,14 @@ pub struct SoundAmbienceEntry {
     pub kits: [u32; 2],
 }
 
+/// The `SetName` of the row a ghost hears (`0x836404`).
+const GHOST_MUSIC: &str = "GhostMusic (DONOTRENAME)";
+
 /// The four tables, resolvable from an MCNK `areaId`.
 pub struct AreaSoundCatalog {
     areas: HashMap<u32, AreaEntry>,
     zone_music: HashMap<u32, ZoneMusicEntry>,
+    ghost_music: u32,
     intros: HashMap<u32, ZoneIntroEntry>,
     ambience: HashMap<u32, SoundAmbienceEntry>,
 }
@@ -91,6 +95,7 @@ impl AreaSoundCatalog {
         Self {
             areas: HashMap::new(),
             zone_music: HashMap::from([(id, row)]),
+            ghost_music: 0,
             intros: HashMap::new(),
             ambience: HashMap::new(),
         }
@@ -102,6 +107,12 @@ impl AreaSoundCatalog {
 
     pub fn zone_music(&self, id: u32) -> Option<&ZoneMusicEntry> {
         self.zone_music.get(&id)
+    }
+
+    /// The id of the row a ghost hears, found by its exact name (`0x45ffc0`, `0x460012`); 0 when
+    /// the table has none.
+    pub fn ghost_music(&self) -> u32 {
+        self.ghost_music
     }
 
     /// A `ZoneIntroMusicTable` row by id, for a `WMOAreaTable.IntroSound` interior override.
@@ -265,8 +276,12 @@ pub fn load_area_sound_catalog(chain: &mut Chain) -> Result<AreaSoundCatalog> {
         "ZoneMusic",
     )?;
     let mut zone_music = HashMap::with_capacity(rs.records().len());
+    let mut ghost_music = 0;
     for r in rs.records() {
         let Some(id) = u32_at(r, 0) else { continue };
+        if ghost_music == 0 && str_at(&rs, r, 1).is_some_and(|n| n == GHOST_MUSIC) {
+            ghost_music = id;
+        }
         zone_music.insert(
             id,
             ZoneMusicEntry {
@@ -320,6 +335,7 @@ pub fn load_area_sound_catalog(chain: &mut Chain) -> Result<AreaSoundCatalog> {
     Ok(AreaSoundCatalog {
         areas,
         zone_music,
+        ghost_music,
         intros,
         ambience,
     })
@@ -349,6 +365,9 @@ mod tests {
             [73, 11],
             "the abbey carries PRESET_AUDITORIUM dry"
         );
+        let ghost = cat.zone_music(cat.ghost_music()).expect("the ghost row");
+        assert_eq!((ghost.id, ghost.sounds), (36, [3820, 3821]));
+
         let music = elwynn.music.expect("Elwynn has zone music");
         assert_eq!(music.set_name, "Zone-Forest");
         assert_eq!(music.silence_min, [180_000, 180_000]);
