@@ -2998,6 +2998,7 @@ struct CharWrites<'w> {
     entered: MessageWriter<'w, crate::net::EnteredWorldMessage>,
     refused: MessageWriter<'w, crate::net::CharacterLoginFailedMessage>,
     logouts: MessageWriter<'w, crate::net::LoggedOutMessage>,
+    ends: MessageWriter<'w, DisconnectedMessage>,
 }
 
 fn pump(
@@ -3096,6 +3097,11 @@ fn pump(
             }
             E::LoggedOut => {
                 char_writes.logouts.write(crate::net::LoggedOutMessage);
+            }
+            E::Disconnected { reason, end } => {
+                char_writes
+                    .ends
+                    .write(DisconnectedMessage::new(reason, end));
             }
             _ => {}
         }
@@ -4814,7 +4820,11 @@ fn entry_app(refuse: bool) -> (App, fake::World) {
         .add_systems(
             Update,
             (
-                crate::glue_session::edges::session_edges()
+                (
+                    crate::glue_session::edges::session_edges(),
+                    crate::glue_session::edges::hand_back_link,
+                )
+                    .chain()
                     .after(pump)
                     .before(drive_glue_mgr),
                 crate::cvars::sync_cvars.after(drive_glue_mgr),

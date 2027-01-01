@@ -120,8 +120,8 @@ pub fn terrain_height_under_cached<'a>(
 /// does. On a map whose WDT sets the one-object flag (`MPHD` bit 0, `[0xc9e384]`) it is that map's
 /// `Map.dbc` field 19 for any entity, read ahead of every other leg (`0x6703a4` to `0x6703d1`),
 /// and a 0 there fails the query rather than falling through. Elsewhere a WMO interior wins when
-/// the faces-only down-ray (`0x6a8a20`) finds it nearer, by its `WMOAreaTable.AreaTableID`;
-/// outdoors it is the chunk's MCNK `areaId`. Within a map it holds the last value while a tile
+/// the faces-only down-ray (`0x6a8a20`) finds it nearer, by the whole-WMO row's `AreaTableID`
+/// (`0x670429`); outdoors it is the chunk's MCNK `areaId`. Within a map it holds the last value while a tile
 /// decodes, and on a failed query (the zone caches keep their state in the reference, `0x67e54d`);
 /// a worldport drops it, since it is the old map's.
 pub(super) fn update_current_area(
@@ -168,10 +168,10 @@ pub(super) fn update_current_area(
         }
         return;
     }
-    // WMO interior first: the player's down-ray group resolved to its WMOAreaTable world area.
+    // WMO interior first: the whole-WMO row's area of the building the down-ray finds.
     let interior_area = interior.0.zip(wmo_areas.as_ref()).and_then(|(k, cat)| {
         cat.0
-            .resolve(k.wmo_id, k.name_set, k.group_area_id)
+            .default_row(k.wmo_id, k.name_set)
             .map(|a| a.area_table_id)
             .filter(|&id| id != 0)
     });

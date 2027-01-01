@@ -2,6 +2,7 @@
 //!
 //! `CurrentArea` (MCNK areaId) → `AreaTable` → `ZoneMusic`/`SoundAmbience`/`ZoneIntroMusicTable`
 //! (parent-inherited, `AreaSoundCatalog::resolve`) → SoundEntries kits → streamed MP3/WAV.
+//! Indoors the building's `WMOAreaTable` rows stand in for the area ([`super::interior`]).
 //!
 //! Music (`0x460040`–`0x460ca0`): same-zone tracks are spaced by a per-phase silence interval
 //! (`0x4601f0`), the same fixed point between the row's bounds every time (`0x460100`). A zone-music change (`0x4602e0`) or world entry (`0x45ffc0`, at
@@ -222,8 +223,9 @@ pub(super) struct ZoneAudio {
     ambience_watch: mixer::StreamWatch,
     /// Intro row id to last-played time (secs), against `MinDelayMinutes`.
     intro_last: std::collections::HashMap<u32, f64>,
+    /// The area last acted on; indoors it stays the one outside.
     area: Option<u32>,
-    /// The last WMO interior acted on, the override layer.
+    /// The room last acted on; `None` outdoors.
     interior: Option<super::interior::InteriorAudio>,
     /// Last submersion state; a flip makes the ambience swap instant.
     was_underwater: bool,
@@ -380,26 +382,11 @@ fn zone_audio(
         set_ghost(zone, store.0.player_is_ghost(), now);
     }
 
-    // ---- area or interior change (the WMO row overrides the terrain chain where nonzero) ----
-    let inside = interior.0;
-    let area = world.area();
-    if area != zone.area || inside != zone.interior {
-        zone.area = area;
-        zone.interior = inside;
-        let resolved = area.and_then(|id| areas.0.resolve(id));
-        let (mut music_row, mut intro) = match &resolved {
-            Some(r) => (r.music.map(|m| m.id).unwrap_or(0), r.intro),
-            None => (0, None),
-        };
-        if let Some(i) = inside {
-            if i.zone_music != 0 {
-                music_row = i.zone_music;
-            }
-            if i.intro_sound != 0 {
-                intro = areas.0.intro(i.intro_sound);
-            }
-        }
-
+    // ---- area or room change ----
+    if enter_place(zone, interior.0, world.area()) {
+        let here = super::interior::audio_here(&areas.0, zone.interior, zone.area);
+        let music_row = here.as_ref().and_then(|h| h.music).map_or(0, |m| m.id);
+        let intro = here.and_then(|h| h.intro);
         let music_row = playable_row(&areas.0, music_row);
         set_area_music(
             zone,
@@ -412,7 +399,7 @@ fn zone_audio(
     }
 
     // ---- ambience: the reference's selector (`0x460bd0`) ranks ghost > submerged > weather >
-    // interior/zone day/night; a ghost's swap is the 5.0 s crossfade (`0x458680` → `0x460c20`) ----
+    // room or area day/night; a ghost's swap is the 5.0 s crossfade (`0x458680` → `0x460c20`) ----
     reap_stopped_bed(zone);
     let ghost = store.is_some_and(|store| store.0.player_is_ghost());
     let desired = if let Some(bed) = forced_bed(&kits, ghost, world.submersion().is_water()) {
@@ -421,19 +408,10 @@ fn zone_audio(
         // `0x460bf7`–`0x460c17`: with the zonetext indoor bit `[0xb06d44]` clear, the weather's
         // SoundEntries is the bed; indoors the selector ignores it, and the swap crossfades.
         weather.0
-    } else if let Some(kit) = zone
-        .interior
-        .filter(|i| i.ambience != 0)
-        .and_then(|i| areas.0.ambience_row(i.ambience))
-        .map(|a| a.kits[phase])
-        .filter(|k| *k != 0)
-    {
-        kit
     } else {
-        zone.area
-            .and_then(|id| areas.0.resolve(id))
-            .and_then(|r| r.ambience.map(|a| a.kits[phase]))
-            .unwrap_or(0)
+        super::interior::audio_here(&areas.0, zone.interior, zone.area)
+            .and_then(|h| h.ambience)
+            .map_or(0, |a| a.kits[phase])
     };
     if desired != zone.ambience_kit {
         // Submerge/emerge takes `0x460b00`'s no-fade branch (`0x458650` → `0x460af0(1)`).
@@ -599,6 +577,22 @@ fn next_track_time(
         Some((min, max)) => now + f64::from(music_delay_ms(min, max)) / 1000.0,
         None => now + 6.0,
     })
+}
+
+/// Whether the area update has work, recording where the player is: outdoors on an area change or
+/// on the way out (`0x67e801`), indoors on a room change alone (`0x67e6ac`), whatever the terrain
+/// area under the building does.
+fn enter_place(
+    zone: &mut ZoneAudio,
+    interior: Option<super::interior::InteriorAudio>,
+    area: Option<u32>,
+) -> bool {
+    if interior == zone.interior && (interior.is_some() || area == zone.area) {
+        return false;
+    }
+    zone.interior = interior;
+    zone.area = area;
+    true
 }
 
 /// The row an area names, 0 when it has neither a day nor a night kit (`0x4602f8`, `0x4602ff`).
@@ -1447,12 +1441,12 @@ pub(super) fn plugin(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_music_suppression, begin_bed_open, duplicate_refused, end_intro, first_unplayable,
-        forced_bed, music_delay_ms, next_track_time, open_bed, play_zone_intro, poll_bed_open,
-        pump_zone_music, reap_stopped_bed, select_zone_music, server_music_return_secs,
-        server_push_refused, server_track_holds, set_area_music, set_ghost, start_bed,
-        stop_world_soundscape, take_lua_music_slot, OpenedBed, OpenedMusic, ZoneAudio,
-        CINEMATIC_MUSIC_RESUME_SECS, LUA_MUSIC_SCHEDULE_SECS,
+        apply_music_suppression, begin_bed_open, duplicate_refused, end_intro, enter_place,
+        first_unplayable, forced_bed, music_delay_ms, next_track_time, open_bed, play_zone_intro,
+        poll_bed_open, pump_zone_music, reap_stopped_bed, select_zone_music,
+        server_music_return_secs, server_push_refused, server_track_holds, set_area_music,
+        set_ghost, start_bed, stop_world_soundscape, take_lua_music_slot, OpenedBed, OpenedMusic,
+        ZoneAudio, CINEMATIC_MUSIC_RESUME_SECS, LUA_MUSIC_SCHEDULE_SECS,
     };
     use crate::sound::kit::SoundKits;
     use crate::sound::mixer;
@@ -1581,6 +1575,62 @@ mod tests {
         assert!(zone.intro_live());
         assert!(zone.music.is_none(), "the zone track faded out");
         assert_eq!((zone.zone_music, zone.area_music), (0, 7));
+    }
+
+    /// `0x67e6ac` and `0x67e801`: a room applies once, its neighbour and the way out apply again.
+    #[test]
+    fn a_room_is_entered_once_whatever_the_area_under_it_does() {
+        use crate::sound::interior::InteriorAudio;
+        let room = |group| {
+            Some(InteriorAudio {
+                keys: benilla_world::wmo_portal::WmoInteriorKeys {
+                    wmo_id: 53,
+                    name_set: 0,
+                    group_area_id: group,
+                },
+                sound: benilla_formats::WmoAreaSound::default(),
+            })
+        };
+        let mut zone = ZoneAudio::default();
+        assert!(enter_place(&mut zone, None, Some(12)));
+        assert!(!enter_place(&mut zone, None, Some(12)));
+        assert!(enter_place(&mut zone, room(1), Some(12)));
+        assert!(!enter_place(&mut zone, room(1), Some(87)));
+        assert!(enter_place(&mut zone, room(2), Some(87)), "the next room");
+        assert!(enter_place(&mut zone, None, Some(87)), "the way out");
+        assert_eq!(zone.area, Some(87));
+    }
+
+    /// In Elwynn Forest, a room with no music and no ambience is silent, and the walk in
+    /// fades the zone's track out.
+    #[test]
+    fn a_building_s_zeros_are_silence_and_not_the_zone_s() {
+        use crate::sound::interior::{audio_here, InteriorAudio};
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = benilla_formats::open_chain(&data).expect("open chain");
+        let areas = benilla_formats::load_area_sound_catalog(&mut chain).expect("area sounds");
+        let outside = audio_here(&areas, None, Some(12)).expect("Elwynn Forest");
+        let row = outside.music.expect("Elwynn has music").id;
+        assert!(outside.ambience.is_some());
+
+        let room = InteriorAudio {
+            keys: benilla_world::wmo_portal::WmoInteriorKeys {
+                wmo_id: 1,
+                name_set: 0,
+                group_area_id: 1,
+            },
+            sound: benilla_formats::WmoAreaSound::default(),
+        };
+        let inside = audio_here(&areas, Some(room), Some(12)).expect("a room");
+        assert!(inside.music.is_none() && inside.ambience.is_none() && inside.intro.is_none());
+        assert_eq!(inside.sound_provider, [0, 0]);
+
+        let mut m = mixer::tests::mock_manager();
+        let mut zone = playing(&mut m, row);
+        set_area_music(&mut zone, 0, inside.intro, false, 10.0, |_, _| None);
+        assert!(zone.music.is_none(), "the zone track fades out");
+        set_area_music(&mut zone, row, None, false, 20.0, |_, _| None);
+        assert_eq!(zone.next_track_at, Some(20.0), "and starts again outside");
     }
 
     /// The same row with no intro plays on (`0x46033c`); in a silence it starts at once, since

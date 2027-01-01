@@ -11,7 +11,7 @@ use benilla_dbc::{FieldType, Schema, SchemaField};
 use crate::dbc::{loc_str, parse, u32_at};
 use crate::Chain;
 
-/// One `WMOAreaTable` row's audio fields, `0` for none or inherit.
+/// One `WMOAreaTable` row's audio fields, `0` for none or the whole-WMO row's.
 #[derive(Clone)]
 pub struct WmoArea {
     /// The row id, the client's indoor dedup key (`[0x86860c]`): while it stays the same, the
@@ -25,12 +25,52 @@ pub struct WmoArea {
     pub zone_music: u32,
     /// `ZoneIntroMusicTable.dbc` id, the entry fanfare.
     pub intro_sound: u32,
-    /// The `AreaTable.dbc` area this group counts as (0 = none), read by the area query
-    /// `0x6703a0` (`0x670437`) when the down-ray keeps the WMO over the terrain: Ironforge reports
-    /// its own area.
+    /// The `AreaTable.dbc` area the building counts as (0 = none). The area query `0x6703a0` reads
+    /// the whole-WMO row's (`0x670429`, `0x670437`): Ironforge reports its own area.
     pub area_table_id: u32,
     /// The interior's display name in the locale's column, empty for an unnamed row.
     pub name: String,
+}
+
+/// The sound fields an indoor player's area update applies (`0x67e670`), 0 for none.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct WmoAreaSound {
+    /// `SoundProviderPreferences` ids, `[dry, underwater]`.
+    pub sound_provider: [u32; 2],
+    pub ambience: u32,
+    pub zone_music: u32,
+    pub intro_sound: u32,
+}
+
+impl WmoAreaSound {
+    /// Each field from the group's row, or from the whole-WMO row where the group's is 0
+    /// (`0x67e723`-`0x67e7c1`). A −1 stops at the group's row and names nothing. Without a group
+    /// row the whole-WMO row is never looked up (`0x69d9ce`), and every field is 0.
+    pub fn of(group: Option<&WmoArea>, whole: Option<&WmoArea>) -> Self {
+        let Some(group) = group else {
+            return Self::default();
+        };
+        let field = |of: fn(&WmoArea) -> u32| {
+            let id = match of(group) {
+                0 => whole.map_or(0, of),
+                id => id,
+            };
+            if id == u32::MAX {
+                0
+            } else {
+                id
+            }
+        };
+        Self {
+            sound_provider: [
+                field(|r| r.sound_provider[0]),
+                field(|r| r.sound_provider[1]),
+            ],
+            ambience: field(|r| r.ambience),
+            zone_music: field(|r| r.zone_music),
+            intro_sound: field(|r| r.intro_sound),
+        }
+    }
 }
 
 /// The table keyed for the runtime lookup: exact group rows and whole-WMO defaults.
@@ -68,48 +108,6 @@ impl WmoAreaCatalog {
     /// unnamed row falls back to an `AreaTable` name, and a missing row never overrides.
     pub fn default_row(&self, wmo_id: u32, name_set: u32) -> Option<&WmoArea> {
         self.defaults.get(&(wmo_id, name_set))
-    }
-
-    /// A WMO interior's audio, the group row's non-zero fields over the whole-WMO row's: the
-    /// abbey's chant, music and ambience sit on its whole-WMO row. A name set without rows falls
-    /// back to set 0; the reference's handling of that miss is untraced.
-    pub fn resolve(&self, wmo_id: u32, name_set: u32, group_id: u32) -> Option<WmoArea> {
-        let (group, default) = [name_set, 0]
-            .iter()
-            .map(|&ns| {
-                (
-                    self.groups.get(&(wmo_id, ns, group_id)),
-                    self.defaults.get(&(wmo_id, ns)),
-                )
-            })
-            .find(|(g, d)| g.is_some() || d.is_some())?;
-        let base = default.cloned().unwrap_or_else(|| WmoArea {
-            id: 0,
-            sound_provider: [0, 0],
-            ambience: 0,
-            zone_music: 0,
-            intro_sound: 0,
-            area_table_id: 0,
-            name: String::new(),
-        });
-        let Some(g) = group else { return Some(base) };
-        let nz = |v: u32, b: u32| if v != 0 { v } else { b };
-        Some(WmoArea {
-            id: g.id,
-            sound_provider: [
-                nz(g.sound_provider[0], base.sound_provider[0]),
-                nz(g.sound_provider[1], base.sound_provider[1]),
-            ],
-            ambience: nz(g.ambience, base.ambience),
-            zone_music: nz(g.zone_music, base.zone_music),
-            intro_sound: nz(g.intro_sound, base.intro_sound),
-            area_table_id: nz(g.area_table_id, base.area_table_id),
-            name: if g.name.is_empty() {
-                base.name
-            } else {
-                g.name.clone()
-            },
-        })
     }
 
     pub fn len(&self) -> usize {
@@ -188,34 +186,64 @@ mod tests {
         // 21115 rows but 21105 distinct (wmo, nameset, group) keys: the shipped data repeats 10.
         assert_eq!(cat.len(), 21105, "all distinct rows load");
 
-        // NSabbey (59): an unknown group falls back to the whole-WMO row, the monk chant.
-        let abbey = cat.resolve(59, 0, 9999).expect("abbey default row");
-        assert_eq!(abbey.intro_sound, 221, "Sacred01 intro");
-
-        // The reused abbey model's "Main Hall" (group 1934) sits at Alexston Farmstead (area 219).
-        assert_eq!(
-            cat.resolve(59, 0, 1934).unwrap().area_table_id,
-            219,
-            "the group's AreaTableID resolves (field 10, not the zeroed field 9)"
-        );
-
-        // The overlay: the near-empty "Main Hall" row still hears the whole-WMO identity.
-        let hall = cat.resolve(59, 0, 1934).expect("Main Hall");
+        // The abbey (59): the near-empty "Main Hall" takes the whole-WMO row's sound, the chant.
+        let sound = |wmo, set, group| {
+            WmoAreaSound::of(cat.group_row(wmo, set, group), cat.default_row(wmo, set))
+        };
+        let hall = sound(59, 0, 1934);
         assert_eq!(hall.intro_sound, 221, "the chant reaches the hall");
-        assert_eq!(hall.zone_music, 204);
-        assert_eq!(hall.ambience, 26);
-        assert_eq!(hall.name, "Main Hall", "the group's own name wins");
+        assert_eq!((hall.zone_music, hall.ambience), (204, 26));
+        assert_eq!(sound(59, 0, 9999), WmoAreaSound::default(), "no group row");
 
-        // Chapel (656) group 478: cave reverb and ambience over the whole-WMO underwater preset.
-        let chapel = cat.resolve(656, 0, 478).expect("chapel group row");
+        // Northshire's own placement is name set 1, whose whole-WMO row names its area.
+        assert_eq!(cat.default_row(59, 1).unwrap().area_table_id, 24);
+        assert_eq!(cat.default_row(59, 0).unwrap().area_table_id, 0);
+
+        // Chapel (656) group 478: cave reverb and ambience over the whole-WMO underwater preset,
+        // and no music on either row.
+        let chapel = sound(656, 0, 478);
         assert_eq!(chapel.sound_provider, [75, 11]);
-        assert_eq!(chapel.ambience, 50);
-        assert_eq!(chapel.zone_music, 0);
+        assert_eq!((chapel.ambience, chapel.zone_music), (50, 0));
 
         // A named row reads through the locale's column.
-        let inn = cat
-            .resolve(53, 2, 9999)
-            .or_else(|| cat.resolve(53, 0, 9999));
+        let inn = cat.default_row(53, 2).or_else(|| cat.default_row(53, 0));
         assert!(inn.is_some(), "the Goldshire inn WMO has rows");
+    }
+
+    fn row(provider: [u32; 2], ambience: u32, zone_music: u32, intro_sound: u32) -> WmoArea {
+        WmoArea {
+            id: 1,
+            sound_provider: provider,
+            ambience,
+            zone_music,
+            intro_sound,
+            area_table_id: 0,
+            name: String::new(),
+        }
+    }
+
+    /// `0x67e723`-`0x67e7c1` and the early return of `0x69d9ce`.
+    #[test]
+    fn a_room_takes_its_sound_from_its_row_then_the_building_s() {
+        let whole = row([75, 11], 26, 204, 221);
+        let room = row([0, 12], 50, 0, u32::MAX);
+        assert_eq!(
+            WmoAreaSound::of(Some(&room), Some(&whole)),
+            WmoAreaSound {
+                sound_provider: [75, 12],
+                ambience: 50,
+                zone_music: 204,
+                intro_sound: 0,
+            },
+        );
+        let silent = row([0; 2], 0, 0, 0);
+        assert_eq!(
+            WmoAreaSound::of(Some(&silent), None),
+            WmoAreaSound::default()
+        );
+        assert_eq!(
+            WmoAreaSound::of(None, Some(&whole)),
+            WmoAreaSound::default()
+        );
     }
 }
