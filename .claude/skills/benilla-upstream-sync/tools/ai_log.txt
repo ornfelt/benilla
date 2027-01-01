@@ -1,5 +1,5 @@
 frame_sections.py - compares trimmed-bevy's recorded frame.txt with a built frame.actual.txt per schedule section (lines gained / lost with the order numbers stripped, lines moved), checks that two built frames hold the same sections (--same), and splices chosen built sections into the recorded file (--take)
-sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --filter runs only the tests libtest name filters match, --clean deletes the sync target dir, --debug prints the equivalent bash
+sync_gates.sh - runs the sync's cargo gates (check, check-gfx, app-lib, formats, m2, assets, world, world-gfx) in one checkout into target/upstream-sync with CARGO_INCREMENTAL=0, one cargo at a time, samples the free disk space and stops a gate under a floor (reported owed), prints per gate ok / FAILED / owed with the test result lines and the lowest free space; --filter runs only the tests libtest name filters match, --features adds cargo features to every gate, --clean deletes the sync target dir, --debug prints the equivalent bash
 
 ------------------------------------------------------------------
 2026-12-30 09:12 | lenovo2, Windows | trimmed-bevy frame.txt after merging main through 0ee04185 (upstream eb3ea02d, rig_release)
@@ -162,3 +162,19 @@ CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates check --floor-gb
 # check ok, no warning (384 s); lowest 16.2 GB
 # => --filter keeps the disk guard while only the touched and scheduling tests run: one filtered app-lib build per branch (~600 s on trimmed, ~990 s on stock Bevy) fits lenovo2 with ~23 GB free, where the whole suite does not
 # => a temporary frame.rs copy on gfx-dll-backend needs its game_plugins/ dir created first (the module is a single file there); a test build started without it was stopped at once
+
+------------------------------------------------------------------
+2027-01-01 03:10 | lenovo2, Windows | the sync's gates after merging main through 9711896fb (upstream 8f13f7114, 7257e8548, 44dba34ce, 035174b80 and the fork's q3_movement merge 1904d9883)
+------------------------------------------------------------------
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates app-lib --filter 'game_plugins lanes:: net::motion player:: entities:: creature_anim sound::' --floor-gb 5 --log-dir <scratch>/gates-tb    # from a copy of the script
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --floor-gb 5 --log-dir <scratch>/gates-gfx    # side by side, stopped by hand after ~3 min
+# C: 21.9 -> 7.6 GB in three minutes with the sync targets at 0.9 + 0.8 GB: the pagefile at 31 GB (commit limit 44 GB, 5.8 GB free; svchost AppXSvc held 14.5 GB)
+# app-lib (trimmed) 1896 passed, 1 failed (the frame test), 12 ignored, 6028 filtered out (1216 s); lowest 6.7 GB
+python frame_sections.py crates/benilla-app/src/game_plugins/frame.txt <scratch>/gates-tb/app-lib.tmp/frame.actual.txt --show Last
+# Last +1 -0 (update_title, the known staleness), every other section the same text: frame.txt unchanged
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-gfx> --gates check-gfx,check --floor-gb 5 --log-dir <scratch>/gates-gfx    # rerun after the trimmed build
+CARGO_BUILD_JOBS=4 bash sync_gates.sh <benilla-trimmed> --gates app-lib --features benilla-app/q3_movement --filter player::mover --floor-gb 5 --log-dir <scratch>/gates-tb-q3    # the new --features, beside the gfx checks
+# check-gfx ok (586 s), check ok (466 s), the wgpu-hal bind_cbv warning alone; q3 mover tests 44 passed (546 s), q3_a_keyboard_turn_steps_along_the_velocity among them; lowest 5.6 GB
+CARGO_BUILD_JOBS=6 bash sync_gates.sh <benilla-trimmed> --gates world,check --filter 'interior terrain_stream' --floor-gb 5 --log-dir <scratch>/gates-tb2 --clean
+# world 116 passed, 630 filtered out (302 s); check ok, no warning (262 s); lowest 16.4 GB, 21 GB at the end
+# => on lenovo2 the disk falls with the memory commit, not the target dirs: with AppXSvc's leak the pagefile takes ~14 GB as soon as two lanes compile, so start one compiling lane at a time (a test run or a check beside a finished build is fine); --features runs a feature's own tests (q3_movement) on the same deps
