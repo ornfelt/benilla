@@ -58,6 +58,8 @@ pub struct WorldSession {
     /// The `SMSG_GUILD_QUERY_RESPONSE`s read at character select, until
     /// [`Self::take_guild_answers`].
     guild_answers: Vec<messages::GuildQueryResponse>,
+    /// The `SMSG_PONG` sequences read at character select, until [`Self::take_pongs`].
+    pongs: Vec<u32>,
 }
 
 /// What the connection learned that outlives one character's world session, carried by the read
@@ -165,6 +167,7 @@ impl WorldSession {
             chat_language: messages::LANGUAGE_COMMON,
             tutorial_flags: None,
             guild_answers: Vec::new(),
+            pongs: Vec::new(),
         };
 
         // AUTH_RESPONSE is not always first, so others are skipped.
@@ -248,6 +251,7 @@ impl WorldSession {
             ServerPacket::AddonInfo { records } => self.link.addon_info = Some(records.clone()),
             // So can a guild's answer, which is no reply to any of them (`0x555290`).
             ServerPacket::GuildQueryResponse(answer) => self.guild_answers.push(answer.clone()),
+            ServerPacket::Pong { sequence } => self.pongs.push(*sequence),
             // Deviation: benilla runs no Warden module and answers nothing, because the answers
             // come from native Win32 x86 code the server sends, which the client maps, links and
             // runs in its own process (`0x7a79d0`), and benilla runs no such code on any platform
@@ -372,6 +376,17 @@ impl WorldSession {
     /// The guild answers read at character select since the last call, in the order they came.
     pub fn take_guild_answers(&mut self) -> Vec<messages::GuildQueryResponse> {
         std::mem::take(&mut self.guild_answers)
+    }
+
+    /// `CMSG_PING` at character select, as [`super::WorldWriter::ping`] sends it in the world: the
+    /// reference's keepalive asks only for an authenticated link (`0x537e74`).
+    pub fn ping(&mut self, sequence: u32, last_rtt_ms: u32) -> Result<()> {
+        self.send(opcode::CMSG_PING, &messages::ping(sequence, last_rtt_ms))
+    }
+
+    /// The pongs read at character select since the last call, by sequence.
+    pub fn take_pongs(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.pongs)
     }
 
     /// Create a character; returns the `SMSG_CHAR_CREATE` result byte.
@@ -946,6 +961,7 @@ impl WorldSession {
             chat_language: writer.chat_language,
             tutorial_flags: None,
             guild_answers: Vec::new(),
+            pongs: Vec::new(),
         };
         session
             .set_read_timeout(Some(HANDSHAKE_READ_TIMEOUT))

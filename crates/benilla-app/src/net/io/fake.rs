@@ -836,6 +836,10 @@ pub(crate) fn world(listener: TcpListener, keys: Receiver<Key>) -> World {
                         }
                         // Every guild it is asked for exists, with no ranks and these five tabard
                         // fields (`Server/Packets/Guild.cpp:118-131`).
+                        opcode::CMSG_PING => {
+                            let pong = opcode::SMSG_PONG;
+                            send(&mut s, Some(&mut crypto), pong, &packet[6..10]);
+                        }
                         opcode::CMSG_GUILD_QUERY => {
                             let mut body = packet[6..10].to_vec();
                             body.extend_from_slice(b"Probe Guild\0");
@@ -925,6 +929,8 @@ pub(crate) struct Cycles {
     pub(crate) realm: ParkSender<RealmRequest>,
     pub(crate) pick: ParkSender<CharRequest>,
     pub(crate) abandon: Arc<AtomicU64>,
+    /// The ping block both threads share.
+    pub(crate) clock: Arc<Mutex<PingClock>>,
 }
 
 /// The read thread's cycle loop and the write thread, as [`super::spawn_net`] runs them.
@@ -932,14 +938,15 @@ pub(crate) fn spawn_cycles() -> Cycles {
     let (events_tx, events) = crossbeam_channel::unbounded();
     let (commands, cmd_rx) = crossbeam_channel::unbounded::<ClientCommand>();
     let (writer_tx, writer_rx) = crossbeam_channel::unbounded::<WriterSwap>();
-    thread::spawn(move || writer_loop(&cmd_rx, writer_rx, &Mutex::new(PingClock::default())));
+    let clock = Arc::new(Mutex::new(PingClock::default()));
+    let (write_clock, read_clock) = (Arc::clone(&clock), Arc::clone(&clock));
+    thread::spawn(move || writer_loop(&cmd_rx, writer_rx, &write_clock));
     let (login, login_rx) = crossbeam_channel::unbounded();
     let (park_tx, park_rx) = crossbeam_channel::unbounded::<ParkRequest>();
     let abandon = Arc::new(AtomicU64::new(0));
     let thread_abandon = Arc::clone(&abandon);
     thread::spawn(move || {
         let parks = Parks { login_rx, park_rx };
-        let clock = Mutex::new(PingClock::default());
         let mut tails = Default::default();
         loop {
             match run(
@@ -947,7 +954,7 @@ pub(crate) fn spawn_cycles() -> Cycles {
                 &writer_tx,
                 &parks,
                 &thread_abandon,
-                &clock,
+                &read_clock,
                 &mut tails,
             ) {
                 Ok(Cycle::Exit) => return,
@@ -973,6 +980,7 @@ pub(crate) fn spawn_cycles() -> Cycles {
         realm: ParkSender::park(park_tx.clone()),
         pick: ParkSender::park(park_tx),
         abandon,
+        clock,
     }
 }
 

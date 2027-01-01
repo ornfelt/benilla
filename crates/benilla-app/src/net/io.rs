@@ -107,7 +107,8 @@ const RTT_RING: usize = 15;
 /// `+0x1aac/+0x1ab0` head and tail, `+0x1a64` send stamp, `+0x1a68` expected sequence) under one
 /// lock, as `conn+0x1ac0` guards it for `HandlePong` (`0x537d60`) and `GetNetStats` (`0x537f20`).
 ///
-/// The write thread stamps each `CMSG_PING`; the read thread times the `SMSG_PONG` the instant it
+/// Whichever thread holds the link's write half sends each `CMSG_PING`, the read thread at character
+/// select and the write thread in the world; the read thread times the `SMSG_PONG` the instant it
 /// lands, as the reference's `OnData` (`0x537b10`) hands it to `HandlePong` inline, since timing
 /// it in the frame drain would add a client frame to every reading; the app reads
 /// [`Self::avg_latency_ms`].
@@ -118,6 +119,11 @@ pub(crate) struct PingClock {
     pub(crate) sequence: u32,
     /// When that ping went out.
     pub(crate) sent_at: Option<Instant>,
+    /// When the link connected or last sent a ping (`+0x1a64`, stamped at `0x537bcf` and
+    /// `0x537e51`), which the next one waits [`PING_INTERVAL`] from; `None` with no link.
+    stamp: Option<Instant>,
+    /// The ping of [`Self::sequence`] has had its pong.
+    answered: bool,
     /// The last round trip (ms), sent as the next ping's `lastRtt` as the reference does.
     pub(crate) last_rtt_ms: Option<u32>,
     /// The latest [`RTT_RING`] round trips (ms), oldest first.
@@ -133,8 +139,41 @@ impl PingClock {
     pub(crate) fn record_pong(&mut self, sequence: u32) -> Option<u32> {
         let sent = self.sent_at.filter(|_| self.sequence == sequence)?;
         let rtt = sent.elapsed().as_millis().min(u128::from(u32::MAX)) as u32;
+        self.answered = true;
         self.file_rtt(rtt);
         Some(rtt)
+    }
+
+    /// A world link connected: its ping block starts empty and its first ping is a full interval
+    /// off (`0x537bcf`). One link's character select and its worlds share the block, as the
+    /// reference's lives on the connection.
+    fn connect(&mut self, traffic: Arc<benilla_protocol::LinkTraffic>) {
+        self.clear();
+        self.traffic = Some(traffic);
+        self.stamp = Some(Instant::now());
+    }
+
+    /// How long until the link's next ping is due (`0x537ff0`), `None` with no link.
+    fn due_in(&self) -> Option<Duration> {
+        Some(PING_INTERVAL.saturating_sub(self.stamp?.elapsed()))
+    }
+
+    /// Whether a ping sent in the last [`PONG_WATCH`] still waits for its pong.
+    fn awaits_pong(&self) -> bool {
+        !self.answered && self.sent_at.is_some_and(|at| at.elapsed() < PONG_WATCH)
+    }
+
+    /// Stamps the ping about to go out and returns its sequence and `lastRtt`. Ahead of the send, so
+    /// a failed one counts too, as `0x537e69` comes before the state test at `0x537e74`; the
+    /// sequence is a dword that wraps. `lastRtt` is the latest sample, not the mean (`ring[write-1]`,
+    /// at `0x537e87`). Deviation: the reference's guard at `0x537e85` sends 0 whenever the write
+    /// index is 0, one ping in sixteen; we send 0 only before the first pong, because the rest is an
+    /// artefact of its index arithmetic that only the server stores.
+    fn next_ping(&mut self) -> (u32, u32) {
+        let now = Instant::now();
+        self.sequence = self.sequence.wrapping_add(1);
+        (self.sent_at, self.stamp, self.answered) = (Some(now), Some(now), false);
+        (self.sequence, self.last_rtt_ms.unwrap_or(0))
     }
 
     /// The filing half of [`Self::record_pong`], apart so a test can give exact milliseconds.
@@ -176,6 +215,13 @@ const SEND_WARN_CAP: u32 = 8;
 /// what it sent unasked: a guild's answer, which a tabard on the select screen waits on, is read
 /// here.
 const PARK_LINK_CHECK: Duration = Duration::from_millis(50);
+
+/// The same look while a ping waits for its pong, so the round trip is timed as it lands and not
+/// up to a [`PARK_LINK_CHECK`] late.
+const PARK_PONG_CHECK: Duration = Duration::from_millis(1);
+
+/// How long the park looks that often for one pong.
+const PONG_WATCH: Duration = Duration::from_secs(2);
 
 /// What one wake-up at the character park asked for, so every jump out is made outside `select!`.
 enum Parked {
@@ -249,13 +295,8 @@ enum Cycle {
 
 /// What the read thread hands the write thread on the swap channel, in order.
 pub(super) enum WriterSwap {
-    /// A world entry's writer. `fresh_link` is the connection's first entry, whose ping block
-    /// starts empty; a later entry on the same link keeps it, as the reference's lives on the
-    /// connection (`conn+0x1a6c`).
-    Install {
-        writer: WorldWriter,
-        fresh_link: bool,
-    },
+    /// A world entry's writer.
+    Install(WorldWriter),
     /// The world session is over and the link kept: the writer goes back to the read thread on
     /// this reply, and commands drop until the next install.
     Reclaim(Sender<WorldWriter>),
@@ -829,7 +870,7 @@ fn world(
             }
         };
         // The new link's counts from its connect, for `GetNetStats` (`0x537b90`).
-        ping_clock.lock_recover().traffic = Some(session.traffic());
+        ping_clock.lock_recover().connect(session.traffic());
         // A cancel during the queue must not be overtaken by the roster.
         if canceled() {
             return Ok(WorldEnd::Failed);
@@ -868,15 +909,19 @@ fn world(
 
         // The link: the character park, the world, and back to the park on the same link after a
         // logout or a refused character login (`0x5aaeb0`, `0x5aad70`: `0x401ee0` tears the world
-        // down and closes nothing). Its first world entry starts the connection's ping block.
-        let mut fresh_link = true;
+        // down and closes nothing).
         loop {
             // Park at character select until the app answers. Create and delete are serviced in place.
             // The reference keeps servicing the connection here, and a drop is the disconnect
             // handler (`0x46c540`) at once, so the park looks at the socket every tick.
             bevy::log::info!("net: parked at character select");
-            let link_check = crossbeam_channel::tick(PARK_LINK_CHECK);
             let guid = loop {
+                let link_check =
+                    crossbeam_channel::after(if ping_clock.lock_recover().awaits_pong() {
+                        PARK_PONG_CHECK
+                    } else {
+                        PARK_LINK_CHECK
+                    });
                 // The realm list's requests and the character screen's share one channel, in the
                 // order they were made: `RealmList.xml` is a `frameStrata="DIALOG"` frame, so Change
                 // Realm raises it over character select and both must be served while it is open,
@@ -970,6 +1015,18 @@ fn world(
                         Err(e) => return Err(e),
                     },
                 };
+                // The link's keepalive, which the reference runs here as in the world (`0x538597` →
+                // `0x537ff0`), and its pongs, whichever read took them.
+                let ping = {
+                    let mut clock = ping_clock.lock_recover();
+                    for sequence in session.take_pongs() {
+                        clock.record_pong(sequence);
+                    }
+                    (clock.due_in() == Some(Duration::ZERO)).then(|| clock.next_ping())
+                };
+                if let Some((sequence, last_rtt)) = ping {
+                    session.ping(sequence, last_rtt)?;
+                }
                 note_warden(&session, &mut warden_noted);
                 // A guild's answer, whichever read took it, goes up as in the world stream.
                 for record in session.take_guild_answers() {
@@ -1069,11 +1126,7 @@ fn world(
             }
             let (mut reader, writer) = session.into_split()?;
             // Installed before the entry is announced, so the app's first command finds it.
-            let install = WriterSwap::Install {
-                writer,
-                fresh_link: std::mem::take(&mut fresh_link),
-            };
-            if writer_tx.send(install).is_err() {
+            if writer_tx.send(WriterSwap::Install(writer)).is_err() {
                 // The writer thread ends only on app exit.
                 return Ok(WorldEnd::Cycle(Cycle::Exit));
             }
@@ -1301,18 +1354,14 @@ fn apply_swap(
     ping_clock: &Mutex<PingClock>,
 ) {
     match swap {
-        WriterSwap::Install {
-            writer: w,
-            fresh_link,
-        } => {
+        WriterSwap::Install(w) => {
             *writer = Some(w);
             *warned = 0;
-            // With no send stamp an old socket's pong cannot match; the sequence goes on.
-            if fresh_link {
-                ping_clock.lock_recover().clear();
-            }
-            // The first keepalive is a full interval after connect (`0x537bcf`).
-            *ping_tick = crossbeam_channel::after(PING_INTERVAL);
+            // The link's own timer goes on from its connect or its last ping, at character select
+            // too.
+            *ping_tick = crossbeam_channel::after(
+                ping_clock.lock_recover().due_in().unwrap_or(PING_INTERVAL),
+            );
         }
         WriterSwap::Reclaim(reply) => {
             *ping_tick = crossbeam_channel::never();
@@ -1344,25 +1393,12 @@ pub(super) fn writer_loop(
                 Err(_) => writer_rx = crossbeam_channel::never(),
             },
             recv(ping_tick) -> _ => {
-                // Sent only with a live writer; the parked character-select socket goes without.
-                // Disarmed unless a send is attempted, so a dead connection stops pinging.
+                // Sent only with a live writer; the character park pings its own link. Disarmed unless a send is attempted, so a dead connection stops pinging.
                 ping_tick = crossbeam_channel::never();
                 if let Some(w) = writer.as_mut() {
                     // Re-armed from the send, as the reference measures it; a failed write counts.
                     ping_tick = crossbeam_channel::after(PING_INTERVAL);
-                    let (sequence, last_rtt) = {
-                        let mut c = ping_clock.lock_recover();
-                        // Incremented before the send, so a failed one counts too, as `0x537e69`
-                        // comes before the state test at `0x537e74`; a dword that wraps.
-                        c.sequence = c.sequence.wrapping_add(1);
-                        c.sent_at = Some(Instant::now());
-                        // `lastRtt` is the latest sample, not the mean (`ring[write-1]`, at
-                        // `0x537e87`). Deviation: the reference's guard at `0x537e85` sends 0
-                        // whenever the write index is 0, one ping in sixteen; we send 0 only before
-                        // the first pong, because the rest is an artefact of its index arithmetic
-                        // that only the server stores.
-                        (c.sequence, c.last_rtt_ms.unwrap_or(0))
-                    };
+                    let (sequence, last_rtt) = ping_clock.lock_recover().next_ping();
                     if let Err(e) = w.ping(sequence, last_rtt) {
                         if warned < SEND_WARN_CAP {
                             bevy::log::warn!("net: ping send failed: {e:#}");
