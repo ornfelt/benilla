@@ -9,10 +9,12 @@
 //! when the one-shot ends (`0x5fc920`), both from the `$CSL` → `$CSR` → `$CST` → base cascade
 //! (`0x60c9b0`).
 //!
-//! The arrival deadline is fixed at GO: the launch (`0x61ceb0`) flies `distance / Speed` less the
-//! time queued, at no more than 100 yd/s, and a release already past it, as at melee range, still
-//! flies, at 100 yd/s. In flight the missile homes on the target's live attachment and arrives on
-//! time (`0x61e2a0`).
+//! The speed is fixed at launch (`0x61ceb0`): what flies the path in `distance / Speed` less the
+//! time queued, at no more than 100 yd/s, and a release already past that time, as at melee range,
+//! still flies, at 100 yd/s. In flight the missile homes on the target's live attachment at that
+//! speed and arrives when a step passes it (`0x61e2a0`), so a target that runs is reached later. A
+//! missed one ([`MISSED`]) never homes: it flies half a second past where its target stood
+//! ([`overshoot`]), fading, and reports the miss there.
 //!
 //! On arrival `0x61e1d0` picks an arm by whether the target guid still resolves, then by the hit
 //! bit `[missile+0x38] & 1`, set at the spawn (`0x60a4e8`) and by a reflection with no outcome
@@ -41,7 +43,7 @@
 //! guid), unless its visual flies per unit there (`crate::creature_anim::MissileSpawn::grounds`):
 //! the Flare, a bomb or grenade thrown into a crowd. It aims at a fixed point ([`Aim::Ground`]),
 //! carries the list it was launched for, arrives as [`CastEventKind::GroundImpact`] on the caster
-//! (`0x61d870`) and flies the same straight, arrive-on-time line as a unit missile: the
+//! (`0x61d870`) and flies the same straight line as a unit missile: the
 //! reference's flight is linear, with no gravity (`0x61ceb0`, `0x61e2a0`).
 //!
 //! Not built: `$BWR` launches from its event marker, where the reference first tries the ranged
@@ -174,8 +176,6 @@ pub(super) struct Missile {
     missile_sound: Option<u32>,
     /// The [`SpellFx`] cache key; `None` flies invisible and still impacts.
     path: Option<String>,
-    /// Remaining flight time in seconds, the arrive-on-time integrator's state.
-    arrive_in: f32,
     parts_spawned: bool,
     /// The caster's ranged-weapon `SpellVisual`, resolved at GO, so a basic shot's impact kit
     /// resolves even if the caster despawns mid-flight.
@@ -412,13 +412,57 @@ fn arrival_dodges(outcome: u32) -> bool {
 /// one (`0x61d00b`, `0x61d0c3`).
 const DUE_SPEED: f32 = 100.0;
 
-/// `0x61ceb0`'s flight from `from` to `to`: the time left `t = distance / speed − queued`
+/// The random turn of a missed missile's path: `sin(f·π/2)` of 3° (`0x80c850`) for `f` even over
+/// (−1, 1) (`0x61d3d5`-`0x61d423`), so most misses veer near the full angle.
+const MISS_JITTER: f32 = std::f32::consts::PI / 60.0;
+
+/// Where a missed missile at `from` flies instead of `aim` (`0x61d2da`-`0x61d4c6`): the path
+/// lengthened by half a second at `speed`, turned by [`MISS_JITTER`] about its own up axis, so to
+/// the left or right, `f` the draw in (−1, 1). A shot from the aim itself or straight up stays on it.
+fn overshoot(from: Vec3, aim: Vec3, speed: f32, f: f32) -> Vec3 {
+    const TINY: f32 = 1.0 / 4_194_304.0;
+    let distance = from.distance(aim);
+    let u = (aim - from) / distance;
+    if distance < TINY || (u.y - 1.0).abs() < TINY {
+        return aim;
+    }
+    let path = u * (distance + speed * 0.5);
+    let turn = u
+        .cross(Vec3::Y)
+        .cross(u)
+        .try_normalize()
+        .map_or(Quat::IDENTITY, |up| {
+            Quat::from_axis_angle(up, (f * std::f32::consts::FRAC_PI_2).sin() * MISS_JITTER)
+        });
+    from + turn * path
+}
+
+/// A missed or deflected missile's alpha `left` yards from where it is headed (`0x61d790`), `None`
+/// where it is left alone: the smoothstep of `left` over the last half second of a miss's flight,
+/// 0.7 s (`0x80c85c`) of a deflection's.
+fn spent_alpha(outcome: u32, speed: f32, left: f32) -> Option<f32> {
+    if outcome & (MISSED | DEFLECTED) == 0 {
+        return None;
+    }
+    let reach = speed * if outcome & MISSED != 0 { 0.5 } else { 0.7 };
+    let a = left / reach;
+    (left < reach).then_some(a * a * (3.0 - 2.0 * a))
+}
+
+/// `0x61ceb0`'s flight from `from` to `to`, or past it for a miss ([`overshoot`], solved at the
+/// spell's own speed, `0x61cf63`, ahead of the fit): the time left `t = distance / speed − queued`
 /// (`0x61cfda`-`0x61cff4`), the speed refitted to `distance / t` capped at 100 for `t > 0`, else
 /// 100 with `t = 0` (`0x61cffa`-`0x61d018`), so a launch already due still flies. A blocked or
 /// deflected missile at a unit then has its target play ShieldBlock (24) or Dodge (30) timed so
 /// half the sequence has run at impact: at once when `t` less half its length is not positive,
 /// else that much later (`0x61d01b`-`0x61d0f5`).
 fn launch_flight(missile: &mut Missile, from: Vec3, to: Vec3, out: &mut ArrivalOut) {
+    let to = if missile.outcome & MISSED != 0 {
+        let f = f32::from(out.rng.draw()) / 32_768.0 * 2.0 - 1.0;
+        overshoot(from, to, missile.speed, f)
+    } else {
+        to
+    };
     let distance = from.distance(to);
     let t = distance / missile.speed - missile.age;
     let (speed, t) = if t > 0.0 {
@@ -427,7 +471,6 @@ fn launch_flight(missile: &mut Missile, from: Vec3, to: Vec3, out: &mut ArrivalO
         (DUE_SPEED, 0.0)
     };
     missile.speed = speed;
-    missile.arrive_in = distance / speed;
     missile.last_aim = to;
     missile.reaction = None;
     let Aim::Unit { target, .. } = missile.aim else {
@@ -467,6 +510,8 @@ pub(super) struct ArrivalOut<'w, 's> {
     words: MessageWriter<'w, MissileMiss>,
     /// The units' sequences, whose lengths time a launch's victim clip.
     clips: Query<'w, 's, &'static benilla_assets::ModelAnimations>,
+    /// Draws a miss's turn, the client's shared generator (`0x882664`).
+    rng: ResMut<'w, benilla_assets::AnimRng>,
 }
 
 /// What becomes of a missile that arrived.
@@ -632,7 +677,6 @@ fn launch_go(
             age: go.queued,
             missile_sound: go.spawn.missile_sound,
             path: go.key.clone(),
-            arrive_in: 0.0,
             // An invisible flight has no parts to wait on.
             parts_spawned: go.key.is_none(),
             weapon_visual: go.spawn.weapon_visual,
@@ -826,7 +870,7 @@ pub(super) fn attach_missile_models(
             EffectHost {
                 parent: None,
                 on_owner_loss: OwnerLoss::Free,
-                mesh_fades: missile.sticks,
+                mesh_fades: missile.sticks || missile.outcome & (MISSED | DEFLECTED) != 0,
             },
             // A `CMissile`, not a `CEffect`: no kit stage and no Birth/Hold/Decay, one sequence.
             None,
@@ -846,8 +890,9 @@ pub(super) fn attach_missile_models(
     }
 }
 
-/// The reference's arrive-on-time step `0x61e2a0`: each frame covers `dt / remaining time` of the
-/// gap to the live aim; at the deadline the missile snaps there, hands off and despawns or sticks.
+/// The reference's flight step `0x61e2a0`: each frame moves `dt · speed` toward the aim, live but
+/// for a miss's (`0x61e2fa`); a step longer than what is left arrives there instead (`0x61e3e8`),
+/// hands off and despawns or sticks.
 pub(super) fn move_missiles(
     mut commands: Commands,
     time: Res<Time>,
@@ -875,6 +920,7 @@ pub(super) fn move_missiles(
         // A target that no longer resolves stops steering it (`0x61e2e9`): it flies on to where it
         // was headed and lands with no target, on the caster (`0x61e24c` → `0x61d870`).
         let aim = match aim_point(missile.aim, &units, &joints) {
+            Some(_) if missile.outcome & MISSED != 0 => missile.last_aim,
             Some(aim) => aim,
             None => {
                 missile.aim = Aim::Ground(missile.last_aim);
@@ -883,7 +929,8 @@ pub(super) fn move_missiles(
         };
         missile.last_aim = aim;
         let to_target = aim - transform.translation;
-        if missile.arrive_in <= dt {
+        let step = dt * missile.speed;
+        if step * step > to_target.length_squared() {
             transform.translation = aim;
             // The arrival stops the flight sound (`0x61e204`); a relaunch's first step starts it
             // again (`0x61e78f`).
@@ -911,10 +958,13 @@ pub(super) fn move_missiles(
             }
             continue;
         }
-        transform.translation += to_target * (dt / missile.arrive_in);
-        missile.arrive_in -= dt;
         if let Some(dir) = to_target.try_normalize() {
+            transform.translation += dir * step;
             transform.rotation = missile_facing(dir);
+        }
+        let left = aim.distance(transform.translation);
+        if let Some(alpha) = spent_alpha(missile.outcome, missile.speed, left) {
+            commands.entity(entity).insert(ModelFade(alpha));
         }
     }
 }
@@ -1021,7 +1071,8 @@ mod tests {
         let mut app = App::new();
         // No TimePlugin: the tests advance `Time` by hand so every queued-duration is exact.
         app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
-        app.init_resource::<Time>();
+        app.init_resource::<benilla_assets::AnimRng>()
+            .init_resource::<Time>();
         app.init_resource::<super::super::spell_fx::SpellFx>();
         app.init_resource::<PendingMissiles>();
         app.init_resource::<PlaySeq>();
@@ -1096,7 +1147,7 @@ mod tests {
         app.world_mut()
             .query::<(&Missile, &Transform)>()
             .iter(app.world())
-            .map(|(m, t)| (m.arrive_in, t.translation))
+            .map(|(m, t)| (m.last_aim.distance(t.translation) / m.speed, t.translation))
             .collect()
     }
 
@@ -1284,7 +1335,7 @@ mod tests {
                 pos: None,
             });
             step(&mut app, 0.016);
-            step(&mut app, 0.05);
+            step(&mut app, 0.5); // a miss lands half a second past its target
             assert!(
                 missiles(&mut app).is_empty(),
                 "no flight entity (code {code})"
@@ -1590,6 +1641,84 @@ mod tests {
         assert_eq!(clips, [(target, 2)], "Dodge as it lands, once");
     }
 
+    /// The launch fixes the speed (`0x61d0c3`): a target that runs is reached later, not faster.
+    #[test]
+    fn a_missile_keeps_its_speed_at_a_runner() {
+        let mut app = flying_app();
+        let caster = caster(&mut app, Vec3::ZERO);
+        let start = GlobalTransform::from_xyz(SPEED, 0.0, 0.0);
+        let target = app.world_mut().spawn(start).id();
+        app.world_mut().write_message(go(caster, target, false));
+        step(&mut app, 0.0);
+        let (mut at, mut frames) = (0.0, 0);
+        loop {
+            frames += 1;
+            let x = SPEED + 7.0 * 0.05 * frames as f32;
+            *app.world_mut().get_mut::<GlobalTransform>(target).unwrap() =
+                GlobalTransform::from_xyz(x, 0.0, 0.0);
+            step(&mut app, 0.05);
+            let Some(&(_, pos)) = missiles(&mut app).first() else {
+                break;
+            };
+            assert!(
+                (pos.x - at - SPEED * 0.05).abs() < 1e-3,
+                "{at} to {}",
+                pos.x
+            );
+            at = pos.x;
+        }
+        // 24 yd closing at 24 − 7 yd/s.
+        let secs = frames as f32 * 0.05;
+        assert!((secs - 24.0 / 17.0).abs() < 0.06, "landed after {secs} s");
+        assert_eq!(drain::<CastEvent>(&mut app).len(), 1, "one impact");
+    }
+
+    /// A miss flies half a second past where its target stood at the launch, within 3° to either
+    /// side (`0x61d36b`-`0x61d41b`), never following it, and reports there.
+    #[test]
+    fn a_missed_missile_flies_past_and_reports_there() {
+        let mut app = flying_app();
+        let caster = caster(&mut app, Vec3::ZERO);
+        let start = GlobalTransform::from_xyz(SPEED, 0.0, 0.0);
+        let target = app.world_mut().spawn(start).id();
+        let mut spawn = go(caster, target, false);
+        spawn.targets[0].miss = Some(1);
+        app.world_mut().write_message(spawn);
+        step(&mut app, 0.0);
+        *app.world_mut().get_mut::<GlobalTransform>(target).unwrap() =
+            GlobalTransform::from_xyz(SPEED, 0.0, 50.0);
+        let mut last = Vec3::ZERO;
+        for _ in 0..28 {
+            step(&mut app, 0.05);
+            last = missiles(&mut app)[0].1;
+        }
+        // 1.4 s in: past the target, on its first line.
+        assert!((last.length() - SPEED * 1.4).abs() < 1e-2, "{last:?}");
+        assert!(
+            last.y.abs() < 1e-3,
+            "to the side, never over or under: {last:?}"
+        );
+        assert!(
+            (last.z / last.x).abs() <= MISS_JITTER.tan() + 1e-4,
+            "{last:?}"
+        );
+        assert!(
+            drain::<MissileMiss>(&mut app).is_empty(),
+            "not at the target"
+        );
+        let mut q = app.world_mut().query::<&ModelFade>();
+        let alpha = q.single(app.world()).unwrap().0;
+        assert!(
+            (alpha - 0.104).abs() < 1e-2,
+            "a fifth of the fade left: {alpha}"
+        );
+        step(&mut app, 0.05);
+        step(&mut app, 0.06);
+        assert!(missiles(&mut app).is_empty(), "gone at the end of its path");
+        let words = drain::<MissileMiss>(&mut app);
+        assert_eq!((words.len(), words[0].anchor), (1, target));
+    }
+
     /// A target that despawns mid-flight stops steering the missile, which lands where it was
     /// headed with no target: the caster's area kit at that point (`0x61e24c` → `0x61d870`).
     #[test]
@@ -1729,7 +1858,7 @@ mod tests {
             sticking_app(chested, Some(1), true),
             sticking_app(bare, None, true),
         ] {
-            step(&mut app, 1.3);
+            step(&mut app, 1.6); // the miss's half second past its target too
             assert!(missiles(&mut app).is_empty());
         }
     }
