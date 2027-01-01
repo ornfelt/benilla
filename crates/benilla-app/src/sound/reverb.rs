@@ -1,9 +1,10 @@
 //! Zone reverb: the area's EAX preset on the mixer's reverb send.
 //!
 //! [`CurrentArea`] → `AreaTable` cols 5/6 (dry and underwater provider, parent-inherited as the
-//! reference's caller `0x67e7f0` walks it) → `SoundProviderPreferences.dbc`, whose EAX listener
-//! properties are used raw (`0x45a790`) → `Mixer::set_reverb`, applied instantly on change
-//! (`0x45a720`). Submerged, the underwater column wins.
+//! reference's caller `0x67e7f0` walks it; indoors the building's `WMOAreaTable` pair alone) →
+//! `SoundProviderPreferences.dbc`, whose EAX listener properties are used raw (`0x45a790`) →
+//! `Mixer::set_reverb`, applied instantly on change (`0x45a720`). Submerged, the underwater column
+//! wins.
 //!
 //! Only 3D-open channels (flag bit 27, `0x7a5bf0`) whose kit has a nonzero
 //! `SoundEntries.EAXDef` reach the send (the gate is `Mixer::play_3d`); 2D, UI, music and
@@ -44,8 +45,8 @@ fn load_providers(mut commands: Commands, assets: Option<Res<WorldAssets>>) {
 #[derive(Resource, Default)]
 struct AppliedPreset(Option<u32>);
 
-/// Resolve the preset for the area, interior and submersion, and hand the row to the mixer. A
-/// nonzero WMO interior preset overrides the terrain area's.
+/// Resolve the preset for the room or the area ([`super::interior::audio_here`]) and the
+/// submersion, and hand the row to the mixer.
 fn zone_reverb(
     mut applied: ResMut<AppliedPreset>,
     mut out: NonSendMut<SoundOutput>,
@@ -62,17 +63,8 @@ fn zone_reverb(
     // With `SoundReverb` off no preset reaches the backend (the `0x45a75b` gate returns before
     // the marshal). Flipping the CVar re-applies here, like the callback `0x4574d0`.
     let pref = if config.enabled && config.reverb {
-        interior
-            .0
-            .map(|i| i.sound_provider[column])
-            .filter(|p| *p != 0)
-            .or_else(|| {
-                world
-                    .area()
-                    .and_then(|id| areas.0.resolve(id))
-                    .map(|a| a.sound_provider[column])
-            })
-            .unwrap_or(0)
+        super::interior::audio_here(&areas.0, interior.0, world.area())
+            .map_or(0, |a| a.sound_provider[column])
     } else {
         0
     };

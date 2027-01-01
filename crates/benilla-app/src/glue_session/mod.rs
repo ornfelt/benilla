@@ -37,7 +37,7 @@ impl Plugin for GlueSessionPlugin {
             )
             .add_systems(
                 Update,
-                reconnect::answer_reconnect.after(edges::SessionEdges),
+                (reconnect::answer_reconnect, edges::hand_back_link).after(edges::SessionEdges),
             )
             // After the UI tick, the glue manager's frame and the session's edges, in one chain:
             // each reads the frames those moved and presses their verbs.

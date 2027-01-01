@@ -1,4 +1,4 @@
-//! The WMO-interior claims published each frame: [`CurrentWmoInterior`], the player's claim by the
+//! The WMO-interior claims published each frame: [`PlayerWmoRoom`], the player's claim by the
 //! render seed's ray (faces and portal crossings), and [`CurrentAreaInterior`], the zone-text claim
 //! (faces only, the CGLight node's `+0x90` bit 0 set by `0x6a87f0`). A doorway portal under the
 //! eye seeds the render flood without making you indoors.
@@ -42,13 +42,7 @@ use super::seed::{down_ray_claim, down_ray_seeds_scored, up_ray_claim, DownRayCl
 use super::{WmoPortalInstance, WmoRoom, WorldCamera, EXTERIOR, EXTERIOR_LIT};
 use crate::terrain_stream::{terrain_height_under, PropLobeLight, TerrainStreamer};
 
-/// The WMO interior the player is in: the `WMOAreaTable` keys of the group owning the nearest
-/// surface under the probe across every placement ([`super::down_ray_seeds`]), or `None` in the
-/// open world.
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
-pub struct CurrentWmoInterior(pub Option<WmoInteriorKeys>);
-
-/// The room the player stands in: the claim [`CurrentWmoInterior`] names, as a placement identity.
+/// The room the player stands in by the render seed's ray, as a placement and a group of it.
 /// The portal flood's; the liquid query reads [`PlayerAreaRoom`].
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PlayerWmoRoom(pub Option<WmoRoom>);
@@ -104,7 +98,7 @@ pub struct WmoInteriorKeys {
     pub group_area_id: u32,
 }
 
-/// Height (yd) above the feet of [`CurrentWmoInterior`]'s probe. The position-cast legs cast from
+/// Height (yd) above the feet of [`PlayerWmoRoom`]'s probe. The position-cast legs cast from
 /// the feet (`0x6a8a20`): a lifted origin can take terrain buried above a floor as nearest.
 pub const INTERIOR_PROBE_HEIGHT: f32 = 1.7;
 
@@ -221,9 +215,8 @@ pub(super) fn track_area_interior(
     }
 }
 
-/// Track [`CurrentWmoInterior`] and [`PlayerWmoRoom`] from the character, where the client's audio
-/// listener sits (`SoundListenerAtCharacter` default 1, `0x457890`), not the camera, which stands
-/// in before login. Portal-less models count, unlike in the PVS.
+/// Track [`PlayerWmoRoom`] from the character, not the camera, which stands in before login.
+/// Portal-less models count, unlike in the PVS.
 pub(super) fn track_current_interior(
     wmos: Res<Assets<WmoModel>>,
     viewer: Res<crate::view::Viewer>,
@@ -231,7 +224,6 @@ pub(super) fn track_current_interior(
     instances: Query<(Entity, &WmoPortalInstance)>,
     streamer: Res<TerrainStreamer>,
     adt_tiles: Res<Assets<AdtTile>>,
-    mut current: ResMut<CurrentWmoInterior>,
     mut room: ResMut<PlayerWmoRoom>,
 ) {
     let eye_world = if let Some(body) = viewer.at {
@@ -246,7 +238,7 @@ pub(super) fn track_current_interior(
     let terrain = terrain_height_under(&streamer, &adt_tiles, eye_world);
     // One fraction across every placement (`0x6be250`): the nearest hit wins, and an exterior
     // nearest leaves the player outside.
-    let mut best: Option<(f32, Option<(WmoInteriorKeys, WmoRoom)>)> = None;
+    let mut best: Option<(f32, Option<WmoRoom>)> = None;
     for (entity, inst) in &instances {
         let Some(model) = wmos.get(&inst.handle) else {
             continue;
@@ -260,28 +252,15 @@ pub(super) fn track_current_interior(
         let Some(depth) = depth else {
             continue;
         };
-        let claim = seeds.in_group.map(|gi| {
-            let keys = WmoInteriorKeys {
-                wmo_id: model.wmo_id,
-                name_set: u32::from(inst.name_set),
-                group_area_id: model.group_nav.get(gi).map_or(0, |g| g.area_table_id),
-            };
-            // The same claim as a placement identity.
-            let room = WmoRoom {
-                instance: entity,
-                group: gi as u16,
-            };
-            (keys, room)
+        let claim = seeds.in_group.map(|gi| WmoRoom {
+            instance: entity,
+            group: gi as u16,
         });
         best = Some((depth, claim));
     }
-    let claim = best.and_then(|(_, claim)| claim);
-    let (found, found_room) = (claim.map(|c| c.0), claim.map(|c| c.1));
-    if current.0 != found {
-        current.0 = found;
-    }
-    if room.0 != found_room {
-        room.0 = found_room;
+    let found = best.and_then(|(_, claim)| claim);
+    if room.0 != found {
+        room.0 = found;
     }
 }
 
@@ -1014,7 +993,6 @@ mod tests {
         world.init_resource::<Assets<AdtTile>>();
         world.init_resource::<TerrainStreamer>();
         world.init_resource::<CurrentAreaInterior>();
-        world.init_resource::<CurrentWmoInterior>();
         world.init_resource::<PlayerWmoRoom>();
         world.init_resource::<PlayerAreaRoom>();
         world.insert_resource(crate::view::Viewer {
@@ -1042,15 +1020,22 @@ mod tests {
         (world, placed)
     }
 
-    /// The zone-text claim and the room after one frame of the trackers.
+    /// The zone-text claim and the render room's keys after one frame of the trackers.
     fn track(world: &mut World) -> (Option<WmoInteriorKeys>, Option<WmoInteriorKeys>) {
         use bevy::ecs::system::RunSystemOnce;
         world.run_system_once(track_area_interior).unwrap();
         world.run_system_once(track_current_interior).unwrap();
-        (
-            world.resource::<CurrentAreaInterior>().0,
-            world.resource::<CurrentWmoInterior>().0,
-        )
+        let render = world.resource::<PlayerWmoRoom>().0.map(|room| {
+            let inst = world.get::<WmoPortalInstance>(room.instance).unwrap();
+            let model = world.resource::<Assets<WmoModel>>().get(&inst.handle);
+            let model = model.unwrap();
+            WmoInteriorKeys {
+                wmo_id: model.wmo_id,
+                name_set: u32::from(inst.name_set),
+                group_area_id: model.group_nav[usize::from(room.group)].area_table_id,
+            }
+        });
+        (world.resource::<CurrentAreaInterior>().0, render)
     }
 
     fn keys(wmo_id: u32, area: u32) -> Option<WmoInteriorKeys> {
