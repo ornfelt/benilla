@@ -899,20 +899,10 @@ fn a_command_ready_with_an_install_goes_out_on_the_new_writer() {
         let (new_reader, new) = writer();
         readers.extend([old_reader, new_reader]);
         let held = clock.lock().unwrap();
-        swap_tx
-            .send(WriterSwap::Install {
-                writer: old,
-                fresh_link: true,
-            })
-            .unwrap();
+        swap_tx.send(WriterSwap::Install(old)).unwrap();
         // The write thread has taken the old writer and waits on the clock inside the install.
         thread::sleep(std::time::Duration::from_millis(5));
-        swap_tx
-            .send(WriterSwap::Install {
-                writer: new,
-                fresh_link: true,
-            })
-            .unwrap();
+        swap_tx.send(WriterSwap::Install(new)).unwrap();
         cmd_tx.send(ClientCommand::PlayedTime).unwrap();
         drop(held);
         let (old_index, new_index) = (2 * round, 2 * round + 1);
@@ -925,6 +915,51 @@ fn a_command_ready_with_an_install_goes_out_on_the_new_writer() {
             "round {round}: the command went out on the writer being replaced"
         );
     }
+}
+
+/// Character select keeps its link alive as the world does (`0x538597` → `0x537ff0`): a ping 30 s
+/// after the connect or the last one, its pong timed, and the world entered next goes on from it.
+#[test]
+fn character_select_pings_its_link_and_the_world_goes_on_from_it() {
+    let (realmd, world) = fake::servers(|world| vec![FakeRealm::new(REALM, world)]);
+    let cycles = fake::spawn_cycles();
+    fake::login(&cycles, &realmd.addr);
+    let (realms, _) = next_list(&cycles.events);
+    dial(&cycles, realms[0].clone());
+    let pings = || world.bodies(opcode::CMSG_PING);
+    let age = || {
+        let mut clock = cycles.clock.lock().unwrap();
+        clock.stamp = clock
+            .stamp
+            .and_then(|at| at.checked_sub(super::PING_INTERVAL));
+        assert!(clock.stamp.is_some(), "the link is up, and 30 s old now");
+    };
+    thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(pings().len(), 0, "none before the interval");
+    age();
+    wait_until(|| pings().len() == 1, "the park pinged");
+    wait_until(
+        || cycles.clock.lock().unwrap().avg_latency_ms().is_some(),
+        "its pong was timed",
+    );
+    thread::sleep(std::time::Duration::from_millis(200));
+    assert_eq!(pings().len(), 1, "one per interval");
+
+    cycles.pick.send(CharRequest::Enter(GUID)).unwrap();
+    assert!(matches!(
+        next_event(&cycles.events),
+        SessionEvent::Connected { .. }
+    ));
+    let clock = cycles.clock.lock().unwrap();
+    assert!(
+        clock.avg_latency_ms().is_some(),
+        "the link's round trips stay"
+    );
+    let left = clock.due_in().expect("a link");
+    assert!(
+        left < super::PING_INTERVAL,
+        "the world's first ping counts from the park's: {left:?}"
+    );
 }
 
 /// A refused character login returns the same way (`SMSG_CHARACTER_LOGIN_FAILED` → `0x5aad70` →
